@@ -156,7 +156,7 @@ fn from_packages_to_a_website() {
     let error = bad(&folder, &sign, Kind::Usage);
     assert!(error.contains("--serial 1"), "{error}");
     let said = good(&folder, &[&sign[..], &["--serial", "1"]].concat());
-    assert!(said.contains("+ app: a new app") && said.contains(&two), "{said}");
+    assert!(said.contains("+ app is a new app") && said.contains(&two), "{said}");
 
     // An older one that comes later doesn't become the newest.
     good(&folder, &["add", &one]);
@@ -174,8 +174,8 @@ fn from_packages_to_a_website() {
     let said = good(&folder, &sign);
     for line in [
         "number 2",
-        "+ app 1.0.0, good",
-        "! app 1.1.0 was good, now withdrawn: It's <broken>",
+        "+ app 1.0.0 is a new version",
+        "! app 1.1.0: withdrawn was \"\", now \"It's <broken>\"",
         "was \"1.1.0\", now \"1.0.0\"",
     ] {
         assert!(said.contains(line), "{line}: {said}");

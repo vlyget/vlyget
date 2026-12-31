@@ -14,9 +14,6 @@ use vlyget_core::trust::{Purpose, Trust};
 use vlyget_core::windows::http;
 use vlyget_core::{Error, Kind, Package, Result, Version, places};
 
-/// Good versions of each app that stay in the catalog. Withdrawn ones always stay, so that everyone hears of it.
-const MOST_VERSIONS: usize = 10;
-
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Draft {
@@ -136,11 +133,6 @@ fn add_package(
     }
     app.versions.push(release);
     app.versions.sort_by_key(|release| std::cmp::Reverse(release.version));
-    let mut good = 0;
-    app.versions.retain(|release| {
-        good += usize::from(release.withdrawn.is_none());
-        release.withdrawn.is_some() || good <= MOST_VERSIONS
-    });
     app.latest = app.newest_good();
     // An older version that's added later doesn't change what people see.
     if app.latest == Some(version) || app.name.is_empty() {
@@ -238,71 +230,72 @@ pub fn sign(folder: &Path, key: &Path, days: u32, serial: Option<u64>) -> Result
     Ok(())
 }
 
-/// Everything that's different, for someone who has to agree with it.
+/// Everything that's different, for someone who has to agree with it. Each field on its own, so that one
+/// difference can't hide another.
 fn changes(old: &[Listed], new: &[Listed]) -> Vec<String> {
     let mut lines = Vec::new();
-    let find = |apps: &[Listed], id: &str| apps.iter().find(|app| app.id == id).cloned();
-    for app in old.iter().filter(|app| find(new, &app.id).is_none()) {
-        lines.push(format!("- {} is REMOVED", app.id));
+    for was in old.iter().filter(|was| !new.iter().any(|app| app.id == was.id)) {
+        lines.push(format!("- {} is REMOVED, with {} versions", was.id, was.versions.len()));
     }
     for app in new {
         let id = &app.id;
-        let was = find(old, id);
+        let was = old.iter().find(|was| was.id == *id);
         if was.is_none() {
-            lines.push(format!("+ {id}: a new app, {:?}", app.name));
+            lines.push(format!("+ {id} is a new app"));
         }
-        let versions = |app: Option<&Listed>| app.map_or(Vec::new(), |app| app.versions.clone());
-        let was_versions = versions(was.as_ref());
+        compare(&mut lines, id, was.map(app_fields), app_fields(app));
         for release in &app.versions {
-            let version = release.version;
-            let withdrawn =
-                |reason: &Option<String>| reason.as_ref().map_or("good".into(), |why| format!("withdrawn: {why}"));
-            match was_versions.iter().find(|old| old.version == version) {
-                None => {
-                    lines.push(format!("+ {id} {version}, {}", withdrawn(&release.withdrawn)));
-                    lines.push(format!("    {}", release.url));
-                    lines.push(format!("    {} bytes, SHA-256 {}", release.size, release.sha256));
-                }
-                Some(old) if old == release => {}
-                Some(old) if (&old.sha256, old.size, &old.url) != (&release.sha256, release.size, &release.url) => {
-                    lines.push(format!("! {id} {version} has ANOTHER FILE than before"));
-                    lines.push(format!("    was {} {}", old.sha256, old.url));
-                    lines.push(format!("    now {} {}", release.sha256, release.url));
-                }
-                Some(old) if old.withdrawn != release.withdrawn => {
-                    lines.push(format!(
-                        "! {id} {version} was {}, now {}",
-                        withdrawn(&old.withdrawn),
-                        withdrawn(&release.withdrawn)
-                    ));
-                }
-                Some(old) => {
-                    lines.push(format!("! {id} {version}: released {}, was {}", release.released, old.released))
-                }
+            let was = was.and_then(|was| was.release(release.version));
+            let name = format!("{id} {}", release.version);
+            if was.is_none() {
+                lines.push(format!("+ {name} is a new version"));
             }
+            compare(&mut lines, &name, was.map(release_fields), release_fields(release));
         }
-        for gone in was_versions.iter().filter(|old| app.release(old.version).is_none()) {
+        for gone in was.iter().flat_map(|was| &was.versions).filter(|old| app.release(old.version).is_none()) {
             lines.push(format!("- {id} {} is no longer listed", gone.version));
-        }
-        if let Some(was) = was {
-            let latest = |app: &Listed| app.latest.map_or("none".into(), |latest| latest.to_string());
-            for (what, was, now) in [
-                ("newest version", latest(&was), latest(app)),
-                ("name", was.name, app.name.clone()),
-                ("description", was.description, app.description.clone()),
-                ("homepage", was.homepage, app.homepage.clone()),
-                ("license", was.license, app.license.clone()),
-                ("keywords", was.keywords.join(", "), app.keywords.join(", ")),
-                ("changes", was.changes.join("; "), app.changes.join("; ")),
-                ("accent", was.accent.unwrap_or_default(), app.accent.clone().unwrap_or_default()),
-            ] {
-                if was != now {
-                    lines.push(format!("! {id}: {what} was {was:?}, now {now:?}"));
-                }
-            }
         }
     }
     lines
+}
+
+fn compare<const N: usize>(
+    lines: &mut Vec<String>,
+    name: &str,
+    was: Option<[(&str, String); N]>,
+    now: [(&str, String); N],
+) {
+    for (index, (field, now)) in now.into_iter().enumerate() {
+        match was.as_ref().map(|was| &was[index].1) {
+            None if now.is_empty() => {}
+            None => lines.push(format!("    {field}: {now}")),
+            Some(was) if *was == now => {}
+            Some(was) => lines.push(format!("! {name}: {field} was {was:?}, now {now:?}")),
+        }
+    }
+}
+
+fn app_fields(app: &Listed) -> [(&'static str, String); 8] {
+    [
+        ("name", app.name.clone()),
+        ("description", app.description.clone()),
+        ("homepage", app.homepage.clone()),
+        ("license", app.license.clone()),
+        ("keywords", app.keywords.join(", ")),
+        ("changes", app.changes.join("; ")),
+        ("accent", app.accent.clone().unwrap_or_default()),
+        ("newest version", app.latest.map_or("none".into(), |latest| latest.to_string())),
+    ]
+}
+
+fn release_fields(release: &Release) -> [(&'static str, String); 5] {
+    [
+        ("address", release.url.clone()),
+        ("size", release.size.to_string()),
+        ("SHA-256", release.sha256.clone()),
+        ("released", release.released.to_string()),
+        ("withdrawn", release.withdrawn.clone().unwrap_or_default()),
+    ]
 }
 
 fn confirm() -> Result<()> {
@@ -340,4 +333,36 @@ pub fn verify(path: &Path) -> Result<()> {
         println!("  {} {latest} ({} versions)", app.id, app.versions.len());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_difference_is_shown() {
+        let app: Listed = serde_json::from_value(serde_json::json!({
+            "id": "app", "name": "App", "description": "It does things", "homepage": "https://example.com", "license": "MIT",
+            "keywords": ["one"], "changes": ["two"], "accent": "#8450a0", "latest": "1.0.0", "versions": [{
+                "version": "1.0.0", "url": "https://example.com/1.vly", "size": 1, "sha256": "ab", "released": "2027-01-01",
+            }],
+        }))
+        .unwrap();
+        let mut other = app.clone();
+        other.name = "Other".into();
+        other.changes.clear();
+        let release = &mut other.versions[0];
+        release.url += "x";
+        release.size = 2;
+        release.released = "2027-01-02".parse().unwrap();
+        release.withdrawn = Some("why".into());
+        let shown = changes(std::slice::from_ref(&app), &[other]);
+        assert_eq!(shown.len(), 6, "{shown:#?}");
+        let new = changes(&[], std::slice::from_ref(&app)).join("\n");
+        for text in ["It does things", "MIT", "one", "two", "#8450a0", "1.vly", "ab", "2027-01-01"] {
+            assert!(new.contains(text), "{text}: {new}");
+        }
+        assert!(changes(std::slice::from_ref(&app), std::slice::from_ref(&app)).is_empty());
+        assert_eq!(changes(&[app], &[]).len(), 1);
+    }
 }

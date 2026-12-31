@@ -149,6 +149,12 @@ impl VlyGet {
         Ok(catalog)
     }
 
+    /// For when only the saved catalog was used. What it says still counts, but there may be more.
+    pub fn expiry_warning(&self) -> Option<String> {
+        let cached = self.cached_catalog().ok().flatten()?;
+        cached.catalog.is_expired().then(|| expired(&cached.catalog))
+    }
+
     /// What the saved catalog says about a version. It never goes online, and never fails.
     pub fn advice(&self, id: &str, version: Version) -> Advice {
         match self.cached_catalog() {

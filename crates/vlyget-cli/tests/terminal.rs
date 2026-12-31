@@ -263,7 +263,9 @@ fn by_name() {
     assert_eq!(pc.json(&["search", "TOY", "one"], 0)["apps"][0]["latest"], "1.0.0");
     assert_eq!(pc.json(&["info", "one"], 0)["listed"]["id"], "one");
 
-    // One that doesn't exist doesn't stop the others.
+    // One that doesn't exist, or can't, doesn't stop the others.
+    let done = pc.json(&["install", "Not_A_Name", "one@x", "one", "-y", "--dry-run"], Kind::Usage.exit_code());
+    assert_eq!(done["results"][2]["ok"], true, "{done}");
     let done = pc.json(&["install", "one", "nope", "two", "one", "-y"], Kind::NotFound.exit_code());
     let results = done["results"].as_array().unwrap();
     assert_eq!(results.iter().map(|r| r["ok"].as_bool().unwrap()).collect::<Vec<_>>(), [true, false, true]);
@@ -292,6 +294,8 @@ fn by_name() {
     let list = pc.json(&["list"], 0);
     assert_eq!(list["apps"][0]["withdrawn"], "It loses settings");
     assert!(list["warnings"][0].as_str().unwrap().contains("vlyget install one --allow-older"), "{list}");
+    let error = pc.json(&["install", "one@2.0.0", "-y"], Kind::Withdrawn.exit_code());
+    assert!(error["error"]["next"].as_str().unwrap().contains("1.0.0"), "{error}");
     assert_eq!(pc.json(&["update", "--all", "-y"], 0)["results"], json!([]), "it's never taken away by itself");
     assert_eq!(pc.json(&["update", "one", "-y"], Kind::Conflict.exit_code())["error"]["code"], "conflict");
     assert_eq!(pc.json(&["install", "one@2.0.0", "-y", "--repair"], 9)["error"]["code"], "withdrawn");
@@ -331,4 +335,26 @@ fn moving_to_another_pc() {
     assert_eq!(new.json(&["import", "list.json", "-y"], 0)["skipped"], json!(["one", "two"]));
     std::fs::write(new.folder.join("list.json"), "{}").unwrap();
     new.json(&["import", "list.json", "-y"], Kind::Usage.exit_code());
+}
+
+#[test]
+fn an_expired_catalog_says_so_every_time() {
+    let pc = Pc::new("expired");
+    let (one, two) = (Version(1, 0, 0), Version(2, 0, 0));
+    let path = pc.make("a.vly", one, |_| {});
+    let bytes = std::fs::read(path).unwrap();
+    let url = "https://example.com/a.vly";
+    let app = testkit::listed("app", &[(one, url, &bytes, Some("It loses settings")), (two, url, &bytes, None)]);
+    pc.json(&["install", "a.vly", "-y"], 0);
+    pc.json(&["pin", "app"], 0);
+    pc.server.put("catalog.vlycat", testkit::sign_catalog(&testkit::catalog(1, -1, vec![app]), &CATALOG_KEY));
+    pc.json(&["refresh"], 0);
+    for (command, code) in
+        [(&["list"][..], 0), (&["info", "app"], 0), (&["inspect", "a.vly"], 0), (&["install", "a.vly", "-y"], 9)]
+    {
+        let warnings = pc.json(command, code)["warnings"].to_string();
+        assert!(warnings.contains("The catalog expired"), "{command:?}: {warnings}");
+    }
+    // `update` would skip it, because it's pinned.
+    assert!(pc.json(&["list"], 0)["warnings"].to_string().contains("vlyget install app"));
 }

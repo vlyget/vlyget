@@ -56,7 +56,7 @@ Small ones that were made while building. The newest are at the end.
 - **A list from `export` is JSON with IDs, versions and pins.** The version only counts for pinned apps.
 - **The draft of the catalog is a file you can edit** (`draft.json`), for example to correct a keyword.
   `sign-catalog` shows every difference before it signs, including a version whose file changed.
-- **10 good versions of each app stay listed.** Withdrawn ones always do.
+- **Every version stays listed.** To drop old ones, delete them from `draft.json`. Keep withdrawn ones, so that people still hear of it.
 - **`add` also saves the app's icon** from the checked package, for the website.
 - **The website has no scripts at all**, and a policy that stops a browser from running any. There's no search on it
   yet, because the list is short.

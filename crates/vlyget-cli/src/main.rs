@@ -57,7 +57,7 @@ fn run(args: &Args, screen: &mut Screen) -> Result<()> {
             // The same one twice would only fail the second time.
             let mut jobs: Vec<Job> = Vec::new();
             for text in &args.values {
-                let job = Job::read(text)?;
+                let job = Job::read(text);
                 if !jobs.iter().any(|other| other.source == job.source) {
                     jobs.push(job);
                 }
@@ -145,7 +145,7 @@ fn withdrawn_text(status: &Status, reason: &str, instead: Option<Version>) -> St
         Some(instead) if status.version() > Some(instead) => format!(
             "{start} The newest good version is {instead}, which is older. To go back: vlyget install {id} --allow-older"
         ),
-        Some(instead) => format!("{start} To get {instead}, which is good: vlyget update {id}"),
+        Some(instead) => format!("{start} To get {instead}, which is good: vlyget install {id}"),
         None => format!("{start} There's no good version at the moment."),
     }
 }
@@ -420,6 +420,7 @@ fn to_json(status: &Status) -> serde_json::Value {
 
 fn list(vlyget: &VlyGet, screen: &mut Screen) -> Result<()> {
     let all = vlyget.list()?;
+    warn_if_expired(vlyget, screen);
     if all.is_empty() {
         screen.say("VlyGet hasn't installed any apps.");
     }
@@ -433,6 +434,12 @@ fn list(vlyget: &VlyGet, screen: &mut Screen) -> Result<()> {
     warn_about_withdrawn(&all, screen);
     screen.set("apps", all.iter().map(to_json).collect::<Vec<_>>().into());
     Ok(())
+}
+
+fn warn_if_expired(vlyget: &VlyGet, screen: &mut Screen) {
+    if let Some(warning) = vlyget.expiry_warning() {
+        screen.warn(&warning);
+    }
 }
 
 fn warn_about_withdrawn(all: &[Status], screen: &mut Screen) {
@@ -499,6 +506,7 @@ fn info(vlyget: &VlyGet, id: &str, screen: &mut Screen) -> Result<()> {
         facts.push(("State", notes.join(", ")));
     }
     facts.iter().for_each(|(name, value)| screen.say(format!("  {name:<10} {value}")));
+    warn_if_expired(vlyget, screen);
     warn_about_withdrawn(std::slice::from_ref(&status), screen);
     screen.set("app", to_json(&status));
     screen.set("details", json!(header));
@@ -538,6 +546,7 @@ fn inspect(vlyget: &VlyGet, path: &str, screen: &mut Screen) -> Result<()> {
         }
         Err(error) => screen.warn(&error.what),
     }
+    warn_if_expired(vlyget, screen);
     match vlyget.advice(&header.id, header.version) {
         Advice::Newer(newer) => screen.warn(&format!("There's a newer version, {newer}.")),
         Advice::Withdrawn { reason, .. } => {

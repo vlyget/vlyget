@@ -14,6 +14,8 @@ use vlyget_core::{Error, Kind, Package, Result, Version, VlyGet};
 pub enum Source {
     File(PathBuf),
     Name(String, Option<Version>),
+    /// It can't be either. The others can still be installed.
+    Wrong(String),
 }
 
 /// One thing to install.
@@ -26,20 +28,20 @@ pub struct Job {
 
 impl Job {
     /// `driftglass`, `driftglass@0.5.2` or `driftglass-0.5.2.vly`.
-    pub fn read(text: &str) -> Result<Self> {
+    pub fn read(text: &str) -> Self {
         let label = text.to_string();
         if text.to_lowercase().ends_with(".vly") || text.contains(['\\', '/']) {
-            return Ok(Self { label, source: Source::File(text.into()) });
+            return Self { label, source: Source::File(text.into()) };
         }
         let (id, version) = match text.split_once('@') {
             Some((id, version)) => (id, Some(version.parse::<Version>())),
             None => (text, None),
         };
-        let usage =
-            |problem: String| Error::new(Kind::Usage, format!("{problem}."), "Use a name, or the path of a .vly file.");
-        let version = version.transpose().map_err(usage)?;
-        vlyget_core::names::check_id(id).map_err(usage)?;
-        Ok(Self { label, source: Source::Name(id.into(), version) })
+        let source = version.transpose().and_then(|version| {
+            vlyget_core::names::check_id(id)?;
+            Ok(Source::Name(id.into(), version))
+        });
+        Self { label, source: source.unwrap_or_else(Source::Wrong) }
     }
 
     pub fn named(id: &str, version: Option<Version>) -> Self {
@@ -80,6 +82,11 @@ pub struct Done {
 pub fn run(vlyget: &VlyGet, args: &Args, jobs: Vec<Job>, screen: &mut Screen) -> Result<Vec<Done>> {
     let is_named = |job: &Job| matches!(job.source, Source::Name(..));
     let catalog = jobs.iter().any(is_named).then(|| vlyget.recent_catalog(screen));
+    if catalog.is_none()
+        && let Some(warning) = vlyget.expiry_warning()
+    {
+        screen.warn(&warning);
+    }
     let is_only = jobs.len() == 1;
     let mut results: Vec<(String, Map<String, Value>, Result<()>)> = Vec::new();
     let mut ready = Vec::new();
@@ -195,6 +202,10 @@ fn prepare(
     // Someone who's there gets asked. A script has to say it.
     let can_ask_older = is_only && !args.yes && !args.dry_run && screen.can_ask();
     let holder = match &job.source {
+        Source::Wrong(problem) => {
+            let next = "Use a name, or the path of a .vly file.";
+            return Err(Error::new(Kind::Usage, format!("{problem}."), next));
+        }
         Source::File(path) => Holder::File(Box::new(vlyget.open(path)?)),
         Source::Name(id, version) => {
             let catalog = match catalog {
@@ -212,6 +223,10 @@ fn prepare(
                 let what = format!("The catalog doesn't have {} {wanted}.", app.name);
                 Error::new(Kind::NotFound, what, format!("It has {}.", all.join(", ")))
             })?;
+            // Also if it's installed, because then this is when to say so.
+            if let Some(reason) = &release.withdrawn {
+                Advice::Withdrawn { reason: reason.clone(), instead: app.latest }.check(&app.name, wanted)?;
+            }
             // Setting up a PC again shouldn't fail because something is there already.
             if let Ok(status) = vlyget.status(id)
                 && let Some(installed) = status.version()
