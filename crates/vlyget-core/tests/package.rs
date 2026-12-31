@@ -1,11 +1,14 @@
 //! Files that aren't what they say. None of these may get anything onto the PC.
 
 use proptest::prelude::*;
-use vlyget_core::testkit::{self, CATALOG_KEY, Folder, PACKAGE_KEY, SECOND_PACKAGE_KEY, details, header, package, seal};
+use vlyget_core::testkit::{
+    self, CATALOG_KEY, Folder, PACKAGE_KEY, SECOND_PACKAGE_KEY, details, header, package, seal,
+};
 use vlyget_core::trust::{Purpose, Trust};
 use vlyget_core::{Kind, Package, Silent, Version, envelope};
 
-const FILES: &[(&str, &[u8])] = &[("app.exe", b"MZ the program"), ("data/Größe 日本.txt", b"some text some text some text")];
+const FILES: &[(&str, &[u8])] =
+    &[("app.exe", b"MZ the program"), ("data/Größe 日本.txt", b"some text some text some text")];
 
 fn good() -> Vec<u8> {
     package(&details("app", Version(1, 0, 0)), FILES)
@@ -91,7 +94,9 @@ fn only_package_keys_can_sign_a_package() {
     assert!(is_untrusted(&bytes));
     assert!(envelope::open(&mut &bytes[..], Purpose::Catalog, &Trust::built_in()).is_err());
     // The other way round, with the magic changed so that it looks right.
-    let bytes = envelope::seal(Purpose::Catalog, &testkit::public(&CATALOG_KEY), json, |bytes| testkit::sign(&CATALOG_KEY, bytes));
+    let bytes = envelope::seal(Purpose::Catalog, &testkit::public(&CATALOG_KEY), json, |bytes| {
+        testkit::sign(&CATALOG_KEY, bytes)
+    });
     assert!(envelope::open(&mut &bytes[..], Purpose::Catalog, &Trust::built_in()).is_ok());
     assert!(is_untrusted(&[b"VLYPKG", &bytes[6..]].concat()));
 }
@@ -112,7 +117,21 @@ fn nothing_is_told_about_a_file_that_isnt_trusted() {
 
 #[test]
 fn unsafe_paths() {
-    for path in ["../evil.exe", "/evil", "C:/evil", "a/../../evil", "app.exe:hidden", "NUL", "com1.txt", "a\\b", "APP.EXE", "app.exe/x", ".vlyget/x", ".VLYGET/x", "a."] {
+    for path in [
+        "../evil.exe",
+        "/evil",
+        "C:/evil",
+        "a/../../evil",
+        "app.exe:hidden",
+        "NUL",
+        "com1.txt",
+        "a\\b",
+        "APP.EXE",
+        "app.exe/x",
+        ".vlyget/x",
+        ".VLYGET/x",
+        "a.",
+    ] {
         let bytes = with_header(|json| json["files"][1]["path"] = path.into());
         assert!(is_untrusted(&bytes), "{path}");
     }

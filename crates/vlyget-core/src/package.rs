@@ -4,6 +4,7 @@ use crate::envelope::{self, hex};
 use crate::error::{Doing, Error, Kind, Result};
 use crate::events::{Event, Observer};
 use crate::header::Header;
+use crate::transaction;
 use crate::trust::{Purpose, Trust, TrustedKey};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -79,6 +80,25 @@ impl Package {
         copy().doing(|| format!("write {}", path.display()))
     }
 
+    /// Unpacks into a folder that doesn't exist yet or is empty, for someone who wants to look at the files.
+    pub fn unpack_for_user(&self, folder: &Path, observer: &mut dyn Observer) -> Result<()> {
+        let folder = std::path::absolute(folder).doing(|| format!("use {}", folder.display()))?;
+        if transaction::exists(&folder) && std::fs::remove_dir(&folder).is_err() {
+            let what = format!("{} already exists and isn't an empty folder.", folder.display());
+            return Err(Error::new(Kind::Conflict, what, "Choose another folder."));
+        }
+        // Next to it, so that a package with something wrong in it leaves nothing.
+        let name = format!("{}.{}", folder.file_name().unwrap_or_default().to_string_lossy(), transaction::new_name());
+        let new = folder.with_file_name(name);
+        let result = self.unpack(&new, observer).and_then(|()| {
+            transaction::retry(|| std::fs::rename(&new, &folder)).doing(|| format!("create {}", folder.display()))
+        });
+        if result.is_err() {
+            let _ = transaction::remove(&new);
+        }
+        result
+    }
+
     /// Unpacks everything into a new folder and checks each file. If one is wrong, the folder can't
     /// be used, and the caller removes it.
     pub fn unpack(&self, folder: &Path, observer: &mut dyn Observer) -> Result<()> {
@@ -110,6 +130,16 @@ impl Package {
         Ok(())
     }
 
+    /// Checks every file, without putting them anywhere.
+    pub fn check(&self) -> Result<()> {
+        let mut at = self.start;
+        for entry in &self.header.files {
+            self.unpack_one(entry, at, &mut std::io::sink(), &mut |_| {})?;
+            at += entry.packed;
+        }
+        Ok(())
+    }
+
     /// One file in memory, such as the icon. For small ones.
     pub fn read_file(&self, path: &str) -> Result<Vec<u8>> {
         let mut at = self.start;
@@ -124,7 +154,13 @@ impl Package {
         Err(Error::failed(format!("{path} isn't in this package."), ""))
     }
 
-    fn unpack_one(&self, entry: &crate::header::FileEntry, at: u64, to: &mut impl Write, progress: &mut dyn FnMut(u64)) -> Result<()> {
+    fn unpack_one(
+        &self,
+        entry: &crate::header::FileEntry,
+        at: u64,
+        to: &mut impl Write,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<()> {
         let damaged = || Error::untrusted(format!("{} in this package is damaged.", entry.path));
         let mut file = &self.file;
         file.seek(SeekFrom::Start(at)).doing(|| format!("read {}", self.path.display()))?;
@@ -187,7 +223,12 @@ pub fn pack(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
 }
 
 /// Puts a package together. `files` are already packed, in the order of the header.
-pub fn write(header: &Header, files: &[Vec<u8>], key: &TrustedKey, sign: impl FnOnce(&[u8]) -> [u8; 64]) -> Result<Vec<u8>> {
+pub fn write(
+    header: &Header,
+    files: &[Vec<u8>],
+    key: &TrustedKey,
+    sign: impl FnOnce(&[u8]) -> [u8; 64],
+) -> Result<Vec<u8>> {
     let json = serde_json::to_vec(header).doing(|| "write the header".into())?;
     if json.len() > envelope::LARGEST_PACKAGE_HEADER {
         return Err(Error::failed("The header would be too large.", "Use fewer files."));

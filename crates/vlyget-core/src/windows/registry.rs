@@ -3,7 +3,9 @@
 use super::wide;
 use serde::{Deserialize, Serialize};
 use std::io;
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, WIN32_ERROR};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, WIN32_ERROR,
+};
 use windows::Win32::System::Registry::*;
 use windows::core::{PCWSTR, PWSTR};
 
@@ -30,10 +32,10 @@ impl Value {
     }
     /// None if it isn't text, or isn't valid text.
     pub fn as_text(&self) -> Option<String> {
-        if self.kind != REG_SZ.0 && self.kind != REG_EXPAND_SZ.0 || self.data.len() % 2 != 0 {
+        if self.kind != REG_SZ.0 && self.kind != REG_EXPAND_SZ.0 || !self.data.len().is_multiple_of(2) {
             return None;
         }
-        let units: Vec<u16> = self.data.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+        let units: Vec<u16> = self.data.as_chunks().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
         let end = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
         String::from_utf16(&units[..end]).ok()
     }
@@ -111,7 +113,8 @@ pub fn values(path: &str) -> io::Result<Option<Vec<(String, Value)>>> {
     for index in 0.. {
         let mut name = vec![0u16; 16384]; // the longest that there can be
         let mut length = name.len() as u32;
-        let code = unsafe { RegEnumValueW(key.0, index, Some(PWSTR(name.as_mut_ptr())), &mut length, None, None, None, None) };
+        let code =
+            unsafe { RegEnumValueW(key.0, index, Some(PWSTR(name.as_mut_ptr())), &mut length, None, None, None, None) };
         if code == ERROR_NO_MORE_ITEMS {
             break;
         }
@@ -130,7 +133,8 @@ pub fn subkeys(hive: Hive, path: &str) -> io::Result<Vec<String>> {
     for index in 0.. {
         let mut name = [0u16; 256];
         let mut length = name.len() as u32;
-        let code = unsafe { RegEnumKeyExW(key.0, index, Some(PWSTR(name.as_mut_ptr())), &mut length, None, None, None, None) };
+        let code =
+            unsafe { RegEnumKeyExW(key.0, index, Some(PWSTR(name.as_mut_ptr())), &mut length, None, None, None, None) };
         if code == ERROR_NO_MORE_ITEMS {
             break;
         }
@@ -145,7 +149,14 @@ pub fn write(path: &str, name: &str, value: &Value) -> io::Result<()> {
     let (path, name) = (wide(path), wide(name));
     let data = Some(value.data.as_ptr().cast());
     result(unsafe {
-        RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), PCWSTR(name.as_ptr()), value.kind, data, value.data.len() as u32)
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(path.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            value.kind,
+            data,
+            value.data.len() as u32,
+        )
     })
 }
 

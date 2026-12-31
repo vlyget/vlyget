@@ -8,9 +8,10 @@
 use crate::error::{Doing, Error, Result};
 use crate::events::Observer;
 use crate::places::Places;
-use crate::record::{Record, retry, write_file};
-use crate::windows::registry::{self, Value};
+pub use crate::record::retry;
+use crate::record::{Record, write_file};
 use crate::windows::junction;
+use crate::windows::registry::{self, Value};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -19,12 +20,27 @@ use std::path::{Path, PathBuf};
 #[serde(tag = "undo", rename_all = "camelCase")]
 enum Undo {
     /// A new folder, for something that was then moved into it.
-    RemoveEmpty { path: PathBuf },
+    RemoveEmpty {
+        path: PathBuf,
+    },
     /// Something that was moved. Nothing was at `to` before.
-    MoveBack { from: PathBuf, to: PathBuf },
-    Junction { path: PathBuf, target: Option<PathBuf> },
-    Value { key: String, name: String, value: Option<Value> },
-    Key { key: String, values: Option<Vec<(String, Value)>> },
+    MoveBack {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    Junction {
+        path: PathBuf,
+        target: Option<PathBuf>,
+    },
+    Value {
+        key: String,
+        name: String,
+        value: Option<Value>,
+    },
+    Key {
+        key: String,
+        values: Option<Vec<(String, Value)>>,
+    },
 }
 
 impl Undo {
@@ -35,7 +51,11 @@ impl Undo {
                 Ok(())
             }
             Undo::MoveBack { from, to } => {
-                if exists(from) && !exists(to) { retry(|| std::fs::rename(from, to)) } else { Ok(()) }
+                if exists(from) && !exists(to) {
+                    retry(|| std::fs::rename(from, to))
+                } else {
+                    Ok(())
+                }
             }
             Undo::Junction { path, target: Some(target) } => junction::set_anyway(path, target),
             Undo::Junction { path, target: None } => junction::remove(path),
@@ -110,11 +130,21 @@ impl<'a> Transaction<'a> {
         })
     }
 
-    fn step(&mut self, undo: Undo, what: impl FnOnce() -> String, action: impl FnOnce() -> std::io::Result<()>) -> Result<()> {
+    fn step(
+        &mut self,
+        undo: Undo,
+        what: impl FnOnce() -> String,
+        action: impl FnOnce() -> std::io::Result<()>,
+    ) -> Result<()> {
         self.steps(vec![undo], what, action)
     }
 
-    fn steps(&mut self, undo: Vec<Undo>, what: impl FnOnce() -> String, action: impl FnOnce() -> std::io::Result<()>) -> Result<()> {
+    fn steps(
+        &mut self,
+        undo: Vec<Undo>,
+        what: impl FnOnce() -> String,
+        action: impl FnOnce() -> std::io::Result<()>,
+    ) -> Result<()> {
         if !self.observer.carry_on() {
             return Err(crate::package::cancelled());
         }
@@ -143,14 +173,19 @@ impl<'a> Transaction<'a> {
             return Err(Error::failed(format!("{} is in the way.", to.display()), "Move it away and try again."));
         }
         let folder = to.parent().unwrap_or(to);
-        let new = folder.ancestors().take_while(|folder| !exists(folder)).map(|path| Undo::RemoveEmpty { path: path.into() });
+        let new =
+            folder.ancestors().take_while(|folder| !exists(folder)).map(|path| Undo::RemoveEmpty { path: path.into() });
         let mut undo: Vec<Undo> = new.collect();
         undo.reverse(); // the innermost is undone first
         undo.push(Undo::MoveBack { from: to.into(), to: from.into() });
-        self.steps(undo, || format!("move {} to {}", from.display(), to.display()), || {
-            std::fs::create_dir_all(folder)?;
-            retry(|| std::fs::rename(from, to))
-        })
+        self.steps(
+            undo,
+            || format!("move {} to {}", from.display(), to.display()),
+            || {
+                std::fs::create_dir_all(folder)?;
+                retry(|| std::fs::rename(from, to))
+            },
+        )
     }
 
     /// Takes something away. It's only deleted once the whole change is complete. Gives back where it is.
@@ -182,7 +217,10 @@ impl<'a> Transaction<'a> {
             return Ok(());
         }
         if old.is_none() && exists(path) {
-            return Err(Error::failed(format!("{} is a file or folder that VlyGet didn't make.", path.display()), "Move it away and try again."));
+            return Err(Error::failed(
+                format!("{} is a file or folder that VlyGet didn't make.", path.display()),
+                "Move it away and try again.",
+            ));
         }
         let undo = Undo::Junction { path: path.into(), target: old };
         self.step(undo, || format!("point {} to {}", path.display(), target.display()), || junction::set(path, target))
@@ -274,7 +312,8 @@ fn undo(places: &Places) -> std::result::Result<(), String> {
         clean_up(places);
         return Ok(());
     };
-    let journal: Journal = serde_json::from_slice(&json).map_err(|error| format!("{} is damaged: {error}", path.display()))?;
+    let journal: Journal =
+        serde_json::from_slice(&json).map_err(|error| format!("{} is damaged: {error}", path.display()))?;
     let is_complete = std::fs::read(places.record())
         .is_ok_and(|json| Record::parse(&json).is_ok_and(|record| record.change == journal.change));
     if !is_complete {

@@ -51,7 +51,8 @@ mod tests {
         let version = |text: &str| text.parse::<Version>();
         assert!(version("0.10.0") > version("0.9.9"));
         assert_eq!(version("1.2.3").unwrap().to_string(), "1.2.3");
-        for odd in ["", "1", "1.2", "1.2.3.4", "1.2.03", "1.2.3-beta", "+1.2.3", "1. 2.3", "99999999999.0.0", "١.2.3"] {
+        for odd in ["", "1", "1.2", "1.2.3.4", "1.2.03", "1.2.3-beta", "+1.2.3", "1. 2.3", "99999999999.0.0", "١.2.3"]
+        {
             assert!(version(odd).is_err(), "{odd}");
         }
     }

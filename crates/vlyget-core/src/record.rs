@@ -86,7 +86,9 @@ impl Record {
         let json = match std::fs::read(&path) {
             Ok(json) => json,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(error) => return Err(Error::failed(format!("Could not read {}: {error}", path.display()), "Try again.")),
+            Err(error) => {
+                return Err(Error::failed(format!("Could not read {}: {error}", path.display()), "Try again."));
+            }
         };
         Self::parse(&json).map_err(|problem| {
             Error::failed(
@@ -124,7 +126,11 @@ impl Record {
 }
 
 pub fn not_installed(id: &str) -> Error {
-    Error::new(Kind::NotFound, format!("VlyGet hasn't installed {id:?}."), "To see what it did install, run: vlyget list")
+    Error::new(
+        Kind::NotFound,
+        format!("VlyGet hasn't installed {id:?}."),
+        "To see what it did install, run: vlyget list",
+    )
 }
 
 /// Completely or not at all, also if the power goes out.
@@ -152,7 +158,10 @@ pub fn retry<T>(mut action: impl FnMut() -> std::io::Result<T>) -> std::io::Resu
     let start = Instant::now();
     loop {
         match action() {
-            Err(error) if matches!(error.raw_os_error(), Some(5 | ERROR_SHARING_VIOLATION)) && start.elapsed() < Duration::from_secs(2) => {
+            Err(error)
+                if matches!(error.raw_os_error(), Some(5 | ERROR_SHARING_VIOLATION))
+                    && start.elapsed() < Duration::from_secs(2) =>
+            {
                 std::thread::sleep(Duration::from_millis(50));
             }
             result => return result,
@@ -188,7 +197,9 @@ impl Lock {
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                Err(error) => return Err(Error::failed(format!("Could not open {}: {error}", path.display()), "Try again.")),
+                Err(error) => {
+                    return Err(Error::failed(format!("Could not open {}: {error}", path.display()), "Try again."));
+                }
             }
         }
     }

@@ -247,7 +247,8 @@ fn with_everything(details: &mut Json) {
 #[test]
 fn a_failed_step_changes_nothing() {
     let pc = Pc::new("failing");
-    registry::write(&pc.vlyget.places.environment_key(), "Path", &Value::expanding("%USERPROFILE%\\bin;;C:\\x;")).unwrap();
+    registry::write(&pc.vlyget.places.environment_key(), "Path", &Value::expanding("%USERPROFILE%\\bin;;C:\\x;"))
+        .unwrap();
     let one = pc.make(V1, with_everything);
     stops_everywhere(&pc, |watch| pc.vlyget.install(&one, PLAIN, watch).map(|_| ()));
     let two = pc.make(V2, with_everything);
@@ -341,7 +342,8 @@ fn a_helper_alone_isnt_the_app() {
     let pc = Pc::new("helper");
     let make = |version| pc.make(version, |details| details["helperArgs"] = json!(["--watchdog"]));
     pc.vlyget.install(&make(V1), PLAIN, &mut Silent).unwrap();
-    let mut watched = Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let mut watched =
+        Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
     process::start(&pc.program(), &["--watchdog", &watched.id().to_string()]).unwrap();
     pc.wait_for(1);
     let done = pc.vlyget.install(&make(V2), Options { force: true, ..PLAIN }, &mut Silent).unwrap();
@@ -372,7 +374,10 @@ fn a_copy_from_somewhere_else() {
     registry::write(&key, "DisplayVersion", &Value::text("0.9")).unwrap();
     let one = pc.make(V1, |_| {});
     let error = pc.vlyget.install(&one, PLAIN, &mut Silent).unwrap_err();
-    assert!(error.kind == Kind::Conflict && error.what.contains("0.9") && error.next.contains("--keep-both"), "{error}");
+    assert!(
+        error.kind == Kind::Conflict && error.what.contains("0.9") && error.next.contains("--keep-both"),
+        "{error}"
+    );
     pc.vlyget.install(&one, Options { keep_both: true, ..PLAIN }, &mut Silent).unwrap();
     assert!(registry::exists(&key));
 

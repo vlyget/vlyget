@@ -40,10 +40,8 @@ pub fn plan(places: &Places, record: &Record, header: &Header) -> Result<Plan> {
     if header.shortcut {
         let path = places.programs.join(format!("{}.lnk", header.name));
         if exists(&path) && !is_our_shortcut(places, &header.id, &path) {
-            plan.warnings.push(format!(
-                "The Start menu already has another {}, so VlyGet won't add a shortcut.",
-                header.name
-            ));
+            plan.warnings
+                .push(format!("The Start menu already has another {}, so VlyGet won't add a shortcut.", header.name));
         } else {
             plan.shortcut = Some(path);
         }
@@ -52,7 +50,11 @@ pub fn plan(places: &Places, record: &Record, header: &Header) -> Result<Plan> {
         let owner = record.apps.iter().find(|(_, app)| app.setup.commands.contains(name)).map(|(id, _)| id);
         if owner.is_none_or(|owner| *owner != header.id) {
             let taken = |by: String| {
-                Error::new(Kind::Conflict, format!("The command \"{name}\" is already used by {by}."), "Remove that first.")
+                Error::new(
+                    Kind::Conflict,
+                    format!("The command \"{name}\" is already used by {by}."),
+                    "Remove that first.",
+                )
             };
             if let Some(owner) = owner {
                 return Err(taken(owner.clone()));
@@ -88,7 +90,14 @@ impl Plan {
     }
 
     /// Does it, and takes away what an earlier version had and this one doesn't.
-    pub fn apply(&self, places: &Places, txn: &mut Transaction, record: &mut Record, kept: &Kept, old: &Applied) -> Result<Applied> {
+    pub fn apply(
+        &self,
+        places: &Places,
+        txn: &mut Transaction,
+        record: &mut Record,
+        kept: &Kept,
+        old: &Applied,
+    ) -> Result<Applied> {
         let header = &kept.header;
         let current = places.current(&header.id);
         let mut applied = Applied::default();

@@ -8,6 +8,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::GUID;
 
+/// Whether this was built for tests, and so trusts the test keys.
+pub const IS_FOR_TESTS: bool = cfg!(feature = "test-hooks");
 /// VlyGet is a package too.
 pub const OWN_ID: &str = "vlyget";
 pub const LAUNCHER: &str = "vlyget-launcher.exe";
@@ -38,6 +40,25 @@ fn known(id: &GUID) -> Result<PathBuf> {
 }
 
 impl Places {
+    /// The real ones, except in a build for tests. Those only work in a folder of their own, so that running
+    /// one by mistake can't touch what's really installed.
+    pub fn find() -> Result<Self> {
+        #[cfg(feature = "test-hooks")]
+        {
+            let variable = |name: &str| {
+                std::env::var(name).map_err(|_| {
+                    let what = format!("This VlyGet was built for tests, and {name} isn't set.");
+                    crate::Error::failed(what, "For an ordinary one, run: cargo build --release")
+                })
+            };
+            let (folder, registry) = (variable("VLYGET_TEST_HOME")?, variable("VLYGET_TEST_REGISTRY")?);
+            let exe = std::env::current_exe().doing(|| "find this program".into())?;
+            Ok(Self { exe, ..crate::testkit::places_in(folder.as_ref(), &registry) })
+        }
+        #[cfg(not(feature = "test-hooks"))]
+        Self::real()
+    }
+
     pub fn real() -> Result<Self> {
         let local = known(&FOLDERID_LocalAppData)?;
         Ok(Self {

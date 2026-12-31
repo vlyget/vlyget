@@ -77,7 +77,9 @@ fn point(path: &Path, target: &Path) -> io::Result<()> {
 unsafe fn control(handle: HANDLE, buffer: &[u8]) -> io::Result<()> {
     let mut returned = 0;
     let input = Some(buffer.as_ptr().cast::<c_void>());
-    unsafe { DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, input, buffer.len() as u32, None, 0, Some(&mut returned), None) }?;
+    unsafe {
+        DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, input, buffer.len() as u32, None, 0, Some(&mut returned), None)
+    }?;
     Ok(())
 }
 

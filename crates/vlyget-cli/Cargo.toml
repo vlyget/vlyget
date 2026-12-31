@@ -1,0 +1,31 @@
+[package]
+name = "vlyget-cli"
+description = "Installs, updates and removes vlyth's apps from the terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "vlyget"
+path = "src/main.rs"
+
+# What the terminal commands of apps are copies of.
+[[bin]]
+name = "vlyget-launcher"
+path = "src/bin/vlyget-launcher.rs"
+
+[dependencies]
+vlyget-core = { workspace = true }
+lexopt = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+vlyget-core = { workspace = true, features = ["test-hooks"] }
+
+[build-dependencies]
+winresource = { workspace = true }
+
+[lints]
+workspace = true

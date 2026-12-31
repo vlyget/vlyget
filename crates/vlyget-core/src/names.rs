@@ -50,7 +50,8 @@ pub fn check_command(name: &str) -> Check {
 /// Text that's shown. Nothing that could hide or reorder other text.
 pub fn check_text(what: &str, text: &str, longest: usize) -> Check {
     let is_hidden = |c: char| {
-        c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
     };
     check(!text.trim().is_empty() && text.trim() == text, || format!("the {what} is empty or has spaces around it"))?;
     check(text.chars().count() <= longest, || format!("the {what} is longer than {longest} characters"))?;
@@ -70,7 +71,9 @@ pub fn check_part(part: &str) -> Check {
 
 /// A path inside a package, with `/` between its parts.
 pub fn check_path(path: &str) -> Check {
-    check(path.encode_utf16().count() <= LONGEST_PATH, || format!("{path:?} is longer than {LONGEST_PATH} characters"))?;
+    check(path.encode_utf16().count() <= LONGEST_PATH, || {
+        format!("{path:?} is longer than {LONGEST_PATH} characters")
+    })?;
     path.split('/').try_for_each(check_part).map_err(|_| format!("{path:?} isn't a safe path"))
 }
 
@@ -107,7 +110,9 @@ pub fn check_url(what: &str, url: &str) -> Check {
         host.contains('.') && !host.starts_with('.') && !host.ends_with('.') && host.chars().all(is_fine)
     };
     let is_plain = url.len() <= 500 && url.bytes().all(|b| b.is_ascii_graphic() && !b"\"<>\\^`{|}".contains(&b));
-    check(is_plain && host.is_some_and(is_host), || format!("the {what} has to be an address that starts with https://"))
+    check(is_plain && host.is_some_and(is_host), || {
+        format!("the {what} has to be an address that starts with https://")
+    })
 }
 
 #[cfg(test)]
@@ -126,13 +131,47 @@ mod tests {
 
     #[test]
     fn unsafe_paths() {
-        for path in ["app.exe", "lib/data/x.txt", "Größe/日本語.txt", ".vlyget/icon.png", "console.txt", "com10.txt"] {
+        for path in ["app.exe", "lib/data/x.txt", "Größe/日本語.txt", ".vlyget/icon.png", "console.txt", "com10.txt"]
+        {
             assert!(check_path(path).is_ok(), "{path}");
         }
         for path in [
-            "", "/", "/a", "a/", "a//b", "..", "../a", "a/../b", "./a", "a/.", "C:/a", "C:a", "\\a", "a\\b", "\\\\server\\a",
-            "a.txt:stream", "a.txt::$DATA", "nul", "NUL.txt", "a/CON", "com1.log", "COM¹", "lpt0", "CONIN$", "aux .txt",
-            "a.", "a ", "a./b", " a", "a?", "a*", "a\"", "a|b", "a\nb", "a\0b", &"a".repeat(151),
+            "",
+            "/",
+            "/a",
+            "a/",
+            "a//b",
+            "..",
+            "../a",
+            "a/../b",
+            "./a",
+            "a/.",
+            "C:/a",
+            "C:a",
+            "\\a",
+            "a\\b",
+            "\\\\server\\a",
+            "a.txt:stream",
+            "a.txt::$DATA",
+            "nul",
+            "NUL.txt",
+            "a/CON",
+            "com1.log",
+            "COM¹",
+            "lpt0",
+            "CONIN$",
+            "aux .txt",
+            "a.",
+            "a ",
+            "a./b",
+            " a",
+            "a?",
+            "a*",
+            "a\"",
+            "a|b",
+            "a\nb",
+            "a\0b",
+            &"a".repeat(151),
         ] {
             assert!(check_path(path).is_err(), "{path:?}");
         }
@@ -149,7 +188,17 @@ mod tests {
     #[test]
     fn addresses() {
         assert!(check_url("homepage", "https://github.com/driftglass-tb/driftglass").is_ok());
-        for url in ["http://example.com", "https://", "https://a", "https://user@example.com/", "https://example.com:1/", "https://exa mple.com", "file:///c:/x", "javascript:alert(1)", "https://.com"] {
+        for url in [
+            "http://example.com",
+            "https://",
+            "https://a",
+            "https://user@example.com/",
+            "https://example.com:1/",
+            "https://exa mple.com",
+            "file:///c:/x",
+            "javascript:alert(1)",
+            "https://.com",
+        ] {
             assert!(check_url("homepage", url).is_err(), "{url}");
         }
     }

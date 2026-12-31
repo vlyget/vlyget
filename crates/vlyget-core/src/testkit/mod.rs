@@ -109,7 +109,12 @@ pub fn dummy_app(version: Version) -> Vec<u8> {
         std::fs::create_dir_all(&own).unwrap();
         let (code, exe) = (own.join("dummy.rs"), own.join("dummy.exe"));
         std::fs::write(&code, source).unwrap();
-        let output = Command::new("rustc").args(["--edition", "2024", "-O", "-C", "strip=symbols", "-o"]).arg(&exe).arg(&code).output().unwrap();
+        let output = Command::new("rustc")
+            .args(["--edition", "2024", "-O", "-C", "strip=symbols", "-o"])
+            .arg(&exe)
+            .arg(&code)
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let _ = std::fs::rename(&exe, &base);
         let _ = std::fs::remove_dir_all(own);
@@ -187,7 +192,8 @@ pub fn package(details: &serde_json::Value, files: &[(&str, &[u8])]) -> Vec<u8> 
 #[test]
 fn the_list_has_these_keys() {
     let trust = crate::trust::Trust::read(include_str!("../../test-keys.txt")).unwrap();
-    let expected = [(Purpose::Package, PACKAGE_KEY), (Purpose::Package, SECOND_PACKAGE_KEY), (Purpose::Catalog, CATALOG_KEY)];
+    let expected =
+        [(Purpose::Package, PACKAGE_KEY), (Purpose::Package, SECOND_PACKAGE_KEY), (Purpose::Catalog, CATALOG_KEY)];
     let expected = expected.map(|(purpose, private)| (purpose, public(&private)));
     let found: Vec<_> = trust.keys().iter().map(|key| (key.purpose, key.public)).collect();
     let lines = expected.map(|(purpose, public)| format!("{} {} TEST", purpose.name(), crate::envelope::hex(&public)));

@@ -1,10 +1,12 @@
 //! What VlyGet knows about the apps on this PC.
 
 use crate::error::Result;
+use crate::events::Observer;
 use crate::package::{Package, hash_file};
 use crate::places::Places;
-use crate::record::{App, Record};
+use crate::record::{App, Lock, Record};
 use crate::setup::windows_path;
+use crate::transaction;
 use crate::trust::Trust;
 use crate::version::Version;
 use crate::windows::{process, system};
@@ -57,6 +59,15 @@ impl Status {
 impl VlyGet {
     pub fn new(places: Places) -> Self {
         Self { places, trust: Trust::built_in(), close_time: Duration::from_secs(15) }
+    }
+
+    /// Puts right what an interrupted VlyGet left, if there's anything. For before looking at what to change.
+    pub fn recover(&self, observer: &mut dyn Observer) -> Result<()> {
+        if !transaction::is_interrupted(&self.places) {
+            return Ok(());
+        }
+        let _lock = Lock::take(&self.places, observer)?;
+        transaction::recover(&self.places, observer)
     }
 
     /// Checks who signed it before anything in it is used.

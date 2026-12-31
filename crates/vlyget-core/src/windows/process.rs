@@ -125,7 +125,8 @@ pub fn close(folder: &Path, time: Duration) -> Vec<Process> {
 /// up once the app it watches is gone.
 pub fn end(folder: &Path, time: Duration) -> Vec<Process> {
     let all = inside(folder);
-    let with_window: Vec<&Process> = all.iter().filter(|p| !windows(std::slice::from_ref(*p), true).is_empty()).collect();
+    let with_window: Vec<&Process> =
+        all.iter().filter(|p| !windows(std::slice::from_ref(*p), true).is_empty()).collect();
     if !with_window.is_empty() {
         with_window.iter().for_each(|process| terminate(process.pid));
         wait(folder, time);

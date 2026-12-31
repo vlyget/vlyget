@@ -143,7 +143,10 @@ impl VlyGet {
         }
         let needed = minimum_build(&header.min_windows).unwrap_or(u32::MAX);
         if system::build() < needed {
-            return conflict(format!("{name} {} needs Windows {} or newer.", header.version, header.min_windows), "Update Windows first.".into());
+            return conflict(
+                format!("{name} {} needs Windows {} or newer.", header.version, header.min_windows),
+                "Update Windows first.".into(),
+            );
         }
         if let (Some(outside), false) = (&look.outside, options.keep_both) {
             let version = outside.version.as_ref().map_or(String::new(), |version| format!(" {version}"));
@@ -158,18 +161,22 @@ impl VlyGet {
             );
         }
         match look.situation {
-            Situation::Same if look.is_damaged && !options.repair => {
-                conflict(format!("{name} {} is installed, but its files are damaged.", header.version), "To install it again, use --repair.".into())
-            }
-            Situation::Same if !options.repair => {
-                conflict(format!("{name} {} is already installed.", header.version), "To install it again, use --repair.".into())
-            }
+            Situation::Same if look.is_damaged && !options.repair => conflict(
+                format!("{name} {} is installed, but its files are damaged.", header.version),
+                "To install it again, use --repair.".into(),
+            ),
+            Situation::Same if !options.repair => conflict(
+                format!("{name} {} is already installed.", header.version),
+                "To install it again, use --repair.".into(),
+            ),
             Situation::Older(installed) if !options.older => conflict(
                 format!("{name} {installed} is installed, which is newer than {}.", header.version),
                 "To go back anyway, use --allow-older. Newer settings may not work in the older version.".into(),
             ),
             Situation::Unknown if !options.older && !options.repair => conflict(
-                format!("The installed {name} was changed by something other than VlyGet, so its version isn't known. It may be newer."),
+                format!(
+                    "The installed {name} was changed by something other than VlyGet, so its version isn't known. It may be newer."
+                ),
                 format!("To replace it with {} anyway, use --repair.", header.version),
             ),
             _ => Ok(()),
@@ -194,7 +201,10 @@ impl VlyGet {
         let free = system::free_space(&txn.work).unwrap_or(u64::MAX);
         if free < header.size() + SPARE_SPACE {
             let needed = (header.size() + SPARE_SPACE) >> 20;
-            return Err(Error::failed(format!("There isn't enough space on the disk. {} needs {needed} MB.", header.name), "Free some up and try again."));
+            return Err(Error::failed(
+                format!("There isn't enough space on the disk. {} needs {needed} MB.", header.name),
+                "Free some up and try again.",
+            ));
         }
         let staged = stage(&mut txn, package)?;
 
@@ -241,9 +251,10 @@ impl VlyGet {
                     let previous = self.as_it_is(&status).filter(|kept| kept.version != version);
                     match &previous {
                         Some(kept) if kept.version == active.version => {}
-                        Some(kept) => {
-                            txn.move_to(&self.places.version(id, active.version), &self.places.version(id, kept.version))?
-                        }
+                        Some(kept) => txn.move_to(
+                            &self.places.version(id, active.version),
+                            &self.places.version(id, kept.version),
+                        )?,
                         None => self.discard(&mut txn, id, active)?,
                     }
                     self.record_app(&mut txn, &mut record, target.kept.clone(), previous, Some(&status.app))?;
@@ -312,7 +323,14 @@ impl VlyGet {
     }
 
     /// Moves the prepared version to its folder, and points `current` to it.
-    fn put_in_place(&self, txn: &mut Transaction, record: &mut Record, package: &Package, staged: &Path, status: Option<&Status>) -> Result<()> {
+    fn put_in_place(
+        &self,
+        txn: &mut Transaction,
+        record: &mut Record,
+        package: &Package,
+        staged: &Path,
+        status: Option<&Status>,
+    ) -> Result<()> {
         let header = &package.header;
         let (id, target) = (&header.id, header.version);
         let folder = |version| self.places.version(id, version);
@@ -339,7 +357,9 @@ impl VlyGet {
         if is_in_the_way {
             leave(txn)?;
         }
-        if let Some(other) = status.and_then(|status| status.app.previous.as_ref()).filter(|other| other.version == target) {
+        if let Some(other) =
+            status.and_then(|status| status.app.previous.as_ref()).filter(|other| other.version == target)
+        {
             self.discard(txn, id, other)?;
         }
         txn.replace(staged, &folder(target))?;
@@ -359,13 +379,24 @@ impl VlyGet {
         if let Some(gone) = previous.filter(|gone| next.as_ref().is_none_or(|next| next.version != gone.version)) {
             self.discard(txn, id, &gone)?;
         }
-        let active =
-            Kept { version: target, header: header.clone(), signed_by: package.signed_by.clone(), updated_itself: None };
+        let active = Kept {
+            version: target,
+            header: header.clone(),
+            signed_by: package.signed_by.clone(),
+            updated_itself: None,
+        };
         self.record_app(txn, record, active, next, status.map(|status| &status.app))
     }
 
     /// Does the setup for the version that's now active, and records it.
-    fn record_app(&self, txn: &mut Transaction, record: &mut Record, active: Kept, previous: Option<Kept>, old: Option<&App>) -> Result<()> {
+    fn record_app(
+        &self,
+        txn: &mut Transaction,
+        record: &mut Record,
+        active: Kept,
+        previous: Option<Kept>,
+        old: Option<&App>,
+    ) -> Result<()> {
         let id = active.header.id.clone();
         for file in std::fs::read_dir(self.places.app(&id).join("packages")).into_iter().flatten().flatten() {
             let is_needed = |kept: &Kept| self.places.kept_package(&id, kept.version) == file.path();
@@ -398,7 +429,11 @@ impl VlyGet {
             for file in extra {
                 txn.move_to(&folder.join(&file), &home_for_it.join(&file))?;
             }
-            txn.observer.warn(format!("{} had files that weren't from its package. They're now in {}.", kept.header.name, home_for_it.display()));
+            txn.observer.warn(format!(
+                "{} had files that weren't from its package. They're now in {}.",
+                kept.header.name,
+                home_for_it.display()
+            ));
         }
         txn.move_aside(&folder).map(|_| ())
     }
@@ -419,8 +454,12 @@ impl VlyGet {
                 let program = self.places.current(id).join(windows_path(&header.run));
                 match process::run(&program, &header.before_uninstall, BEFORE_UNINSTALL_TIME) {
                     Ok(Some(0)) => {}
-                    Ok(Some(code)) => txn.observer.warn(format!("{} reported problem {code} while cleaning up.", header.name)),
-                    Ok(None) => txn.observer.warn(format!("{} took too long to clean up, so it was stopped.", header.name)),
+                    Ok(Some(code)) => {
+                        txn.observer.warn(format!("{} reported problem {code} while cleaning up.", header.name))
+                    }
+                    Ok(None) => {
+                        txn.observer.warn(format!("{} took too long to clean up, so it was stopped.", header.name))
+                    }
                     Err(error) => txn.observer.warn(format!("{} could not clean up: {error}", header.name)),
                 }
             }
@@ -438,8 +477,10 @@ impl VlyGet {
 
         let base = |is_roaming| if is_roaming { &self.places.roaming } else { &self.places.local };
         let folders = header.folders().into_iter().map(|folder| base(folder.is_roaming).join(folder.path));
-        let folders: Vec<PathBuf> = folders.chain([self.places.kept_files(id)]).filter(|folder| exists(folder)).collect();
-        let mut removed = Removed { name: header.name.clone(), version: status.version(), left: Vec::new(), purged: Vec::new() };
+        let folders: Vec<PathBuf> =
+            folders.chain([self.places.kept_files(id)]).filter(|folder| exists(folder)).collect();
+        let mut removed =
+            Removed { name: header.name.clone(), version: status.version(), left: Vec::new(), purged: Vec::new() };
         for folder in folders {
             if !purge {
                 removed.left.push(folder);
@@ -481,7 +522,8 @@ impl VlyGet {
         let program = fold(&windows_path(&header.run));
         running.reopen = all.iter().any(|process| {
             let first = process.arguments.split_whitespace().next().unwrap_or_default().trim_matches('"');
-            fold(&process.path.to_string_lossy()).ends_with(&format!("\\{program}")) && !header.helper_args.iter().any(|helper| helper == first)
+            fold(&process.path.to_string_lossy()).ends_with(&format!("\\{program}"))
+                && !header.helper_args.iter().any(|helper| helper == first)
         });
         txn.observer.step(format!("Closing {}", header.name));
         let mut left = process::close(&folder, self.close_time);
@@ -494,14 +536,25 @@ impl VlyGet {
         let list: Vec<String> = left.iter().map(|process| process.pid.to_string()).collect();
         Err(Error::new(
             Kind::AppRunning,
-            format!("{} is still running (process {}). It was asked to close, but didn't.", header.name, list.join(", ")),
+            format!(
+                "{} is still running (process {}). It was asked to close, but didn't.",
+                header.name,
+                list.join(", ")
+            ),
             "Close it yourself and try again. Or use --force to end it, which can lose what you haven't saved in it.",
         )
         .with_changed("Its files weren't changed, but some of its windows may have closed."))
     }
 
     /// Completes a change or undoes it, and opens the app again if it was open.
-    fn finish<T>(&self, mut txn: Transaction, record: &mut Record, result: Result<T>, id: &str, running: &Running) -> Result<(T, bool)> {
+    fn finish<T>(
+        &self,
+        mut txn: Transaction,
+        record: &mut Record,
+        result: Result<T>,
+        id: &str,
+        running: &Running,
+    ) -> Result<(T, bool)> {
         let result = match result {
             Ok(value) => match txn.commit(record) {
                 Ok(()) => Ok(value),
@@ -510,7 +563,12 @@ impl VlyGet {
             Err(error) => Err(txn.fail(error)),
         };
         // What an install that failed may have made. These only go if they're empty.
-        for folder in [self.places.app(id).join("packages"), self.places.app(id), self.places.root.join("apps"), self.places.commands()] {
+        for folder in [
+            self.places.app(id).join("packages"),
+            self.places.app(id),
+            self.places.root.join("apps"),
+            self.places.commands(),
+        ] {
             let _ = std::fs::remove_dir(folder);
         }
         let mut reopened = false;
@@ -520,7 +578,10 @@ impl VlyGet {
             let program = self.places.current(id).join(windows_path(&app.active.header.run));
             reopened = process::start(&program, &[]).is_ok();
         }
-        if self.places.is_real && result.is_ok() && setup::is_on_path(&self.places).unwrap_or(true) != running.path_before {
+        if self.places.is_real
+            && result.is_ok()
+            && setup::is_on_path(&self.places).unwrap_or(true) != running.path_before
+        {
             system::environment_changed();
         }
         result.map(|value| (value, reopened))
@@ -554,7 +615,8 @@ fn extra_files(folder: &Path, header: &Header) -> Vec<PathBuf> {
         let path = fold(&path.to_string_lossy());
         // What an app's own updater leaves of the version before.
         let rest = path.strip_prefix(stem).and_then(|rest| rest.strip_suffix(".EXE"));
-        let is_updaters = header.updates_itself() && rest.is_some_and(|rest| rest.starts_with(".OLD") || rest == ".NEW");
+        let is_updaters =
+            header.updates_itself() && rest.is_some_and(|rest| rest.starts_with(".OLD") || rest == ".NEW");
         known.contains(&path) || is_updaters
     };
     let mut found = Vec::new();
@@ -571,4 +633,3 @@ fn extra_files(folder: &Path, header: &Header) -> Vec<PathBuf> {
     }
     found
 }
-

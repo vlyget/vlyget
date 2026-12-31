@@ -8,7 +8,9 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+};
 use windows::core::{PCWSTR, w};
 
 /// Such as 22631. Windows 11 starts at 22000.
@@ -79,4 +81,10 @@ pub fn environment_changed() {
             None,
         );
     }
+}
+
+/// Whether Windows opened a console only for this program. It closes as soon as the program ends.
+pub fn owns_console() -> bool {
+    use windows::Win32::System::Console::GetConsoleProcessList;
+    unsafe { GetConsoleProcessList(&mut [0; 2]) == 1 }
 }

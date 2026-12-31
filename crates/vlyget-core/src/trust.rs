@@ -95,7 +95,12 @@ mod tests {
     fn odd_lists() {
         let key = "ab".repeat(32);
         assert_eq!(Trust::read(&format!("# x\n\npackage {key} some one\n")).unwrap().keys()[0].owner, "some one");
-        for list in [format!("other {key} a"), "package ab a".into(), format!("package {key}"), format!("package {key} a\ncatalog {key} a")] {
+        for list in [
+            format!("other {key} a"),
+            "package ab a".into(),
+            format!("package {key}"),
+            format!("package {key} a\ncatalog {key} a"),
+        ] {
             assert!(Trust::read(&list).is_err(), "{list}");
         }
     }

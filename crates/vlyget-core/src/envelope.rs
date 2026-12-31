@@ -80,7 +80,9 @@ pub fn open<'a>(from: &mut impl Read, purpose: Purpose, trust: &'a Trust) -> Res
     let is_signed = VerifyingKey::from_bytes(&key.public)
         .is_ok_and(|public| public.verify_strict(&signed, &Signature::from_bytes(&signature)).is_ok());
     if !is_signed {
-        return Err(Error::untrusted("The signature is wrong. This file is damaged or was changed after it was signed."));
+        return Err(Error::untrusted(
+            "The signature is wrong. This file is damaged or was changed after it was signed.",
+        ));
     }
     let json = signed.split_off(START);
     Ok(Opened { json, key, length: (START + length + SIGNATURE) as u64 })

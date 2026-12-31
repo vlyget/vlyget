@@ -197,7 +197,9 @@ impl Manifest {
             manifest.check()?;
             Ok(manifest)
         };
-        read().map_err(|problem: String| Error::new(Kind::Usage, format!("vlyget.json can't be used: {problem}."), "Correct it and try again."))
+        read().map_err(|problem: String| {
+            Error::new(Kind::Usage, format!("vlyget.json can't be used: {problem}."), "Correct it and try again.")
+        })
     }
 }
 
@@ -222,7 +224,8 @@ impl Header {
         let mut total = 0;
         for file in &self.files {
             check_path(&file.path)?;
-            let is_hash = file.sha256.len() == 64 && file.sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+            let is_hash =
+                file.sha256.len() == 64 && file.sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
             ensure(is_hash, format!("{} has no SHA-256", file.path))?;
             ensure(file.size <= LARGEST_FILE && file.packed <= LARGEST_FILE, format!("{} is too large", file.path))?;
             total += file.size.max(file.packed);
@@ -309,7 +312,8 @@ impl DataFolder {
         };
         check_path(path).map_err(|_| problem())?;
         // Shared by many apps, so nothing directly in there is one app's own.
-        let shared = ["Microsoft", "Packages", "Programs", "Temp", "VlyGet", "Google", "Comms", "ConnectedDevicesPlatform"];
+        let shared =
+            ["Microsoft", "Packages", "Programs", "Temp", "VlyGet", "Google", "Comms", "ConnectedDevicesPlatform"];
         let first = path.split('/').next().unwrap_or_default();
         if shared.iter().any(|shared| names::fold(shared) == names::fold(first)) || first.contains('~') {
             return Err(problem());
@@ -364,6 +368,32 @@ mod tests {
         assert!(problem(&|json| json["version"] = "1.0".into()).contains("version"));
     }
 
+    /// So that nobody forgets the schemas when something is added.
+    #[test]
+    fn the_schemas_have_the_same_fields() {
+        let mut json = driftglass();
+        json["helperArgs"] = serde_json::json!(["--timer"]);
+        json["dataFolders"] = serde_json::json!(["%APPDATA%\\Driftglass"]);
+        let ours = serde_json::to_value(Manifest::read(json.to_string().as_bytes(), None).unwrap()).unwrap();
+        let entry = FileEntry { path: "a".into(), size: 1, packed: 1, sha256: String::new() };
+        let same = |ours: &serde_json::Value, schema: &serde_json::Value| {
+            let names = |value: &serde_json::Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+            assert_eq!(names(ours), names(&schema["properties"]));
+        };
+        for text in [
+            include_str!("../../../docs/schema/header.schema.json"),
+            include_str!("../../../docs/schema/vlyget.schema.json"),
+        ] {
+            let schema: serde_json::Value = serde_json::from_str(text).unwrap();
+            same(&ours, &schema);
+            same(&ours["look"], &schema["properties"]["look"]);
+            same(&ours["setup"], &schema["properties"]["setup"]);
+            if schema["properties"]["files"]["items"]["type"] == "object" {
+                same(&serde_json::to_value(&entry).unwrap(), &schema["properties"]["files"]["items"]);
+            }
+        }
+    }
+
     #[test]
     fn data_folders_are_one_apps_own() {
         assert_eq!(
@@ -371,8 +401,17 @@ mod tests {
             DataFolder { is_roaming: true, path: "Driftglass".into() }
         );
         for bad in [
-            "%APPDATA%", "%APPDATA%\\", "%APPDATA%\\..", "%APPDATA%\\Microsoft", "%LOCALAPPDATA%\\vlyget\\apps", "C:\\x",
-            "%USERPROFILE%\\x", "%APPDATA%\\a\\..\\..", "%LOCALAPPDATA%\\Temp", "x", "%LOCALAPPDATA%\\MICROS~1",
+            "%APPDATA%",
+            "%APPDATA%\\",
+            "%APPDATA%\\..",
+            "%APPDATA%\\Microsoft",
+            "%LOCALAPPDATA%\\vlyget\\apps",
+            "C:\\x",
+            "%USERPROFILE%\\x",
+            "%APPDATA%\\a\\..\\..",
+            "%LOCALAPPDATA%\\Temp",
+            "x",
+            "%LOCALAPPDATA%\\MICROS~1",
         ] {
             assert!(DataFolder::read(bad).is_err(), "{bad}");
         }
