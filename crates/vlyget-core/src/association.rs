@@ -67,8 +67,7 @@ fn usual(places: &Places) -> Result<State> {
         None => {}
     }
     let everyone = registry::read_from(Hive::Machine, &format!("Software\\Classes\\{EXTENSION}"), "").doing(what)?;
-    let is_free = everyone.and_then(|usual| usual.as_text()).is_none_or(|usual| usual.is_empty());
-    Ok(if is_free { State::Missing } else { State::Theirs })
+    Ok(if everyone.is_none() { State::Missing } else { State::Theirs })
 }
 
 /// For `doctor`.
