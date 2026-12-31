@@ -249,7 +249,7 @@ fn entry(places: &Places, kept: &Kept) -> [(&'static str, Value); 12] {
         ("DisplayName", text(&header.name)),
         ("DisplayVersion", text(&kept.version.to_string())),
         ("DisplayIcon", text(&current.join(windows_path(&header.run)).to_string_lossy())),
-        ("Publisher", text(&kept.signed_by)),
+        ("Publisher", text(kept.source.as_ref().map_or("", |repo| &repo.owner))),
         ("InstallLocation", text(&current.to_string_lossy())),
         ("InstallDate", text(&Time::now().day().to_string().replace('-', ""))),
         ("EstimatedSize", Value::number((header.size() / 1024).min(u32::MAX.into()) as u32)),

@@ -163,7 +163,7 @@ fn installs_and_removes() {
     let places = &pc.vlyget.places;
     let before = pc.everything();
     let package = pc.make(V1, |_| {});
-    assert_eq!(pc.vlyget.look(&package.header).unwrap().situation, Situation::New);
+    assert_eq!(pc.vlyget.look(&package).unwrap().situation, Situation::New);
     assert_same(pc.everything(), &before, "looking changes nothing");
     pc.vlyget.install(&package, PLAIN, &mut Silent).unwrap();
 
@@ -171,7 +171,7 @@ fn installs_and_removes() {
     let link = places.programs.join("Dummy app.lnk");
     assert_eq!(shortcut::target(&link).unwrap(), pc.program());
     let entry = |name| registry::read(&places.uninstall_key("app"), name).unwrap().unwrap().as_text().unwrap();
-    assert_eq!((entry("DisplayVersion"), entry("Publisher")), ("1.0.0".into(), "TEST".into()));
+    assert_eq!((entry("DisplayVersion"), entry("Publisher")), ("1.0.0".into(), "".into()));
     assert!(entry("UninstallString").ends_with("vlyget.exe\" uninstall app"));
     assert!(entry("QuietUninstallString").ends_with("uninstall app --yes --quiet"));
     let list = pc.vlyget.list().unwrap();
@@ -280,9 +280,9 @@ fn an_app_that_updated_itself() {
 
     // What's in the record would allow these.
     let between = make(Version(1, 5, 0));
-    assert_eq!(pc.vlyget.look(&between.header).unwrap().situation, Situation::Older(V2));
+    assert_eq!(pc.vlyget.look(&between).unwrap().situation, Situation::Older(V2));
     assert_eq!(kind(pc.vlyget.install(&between, PLAIN, &mut Silent)), Kind::Conflict);
-    assert_eq!(pc.vlyget.look(&make(V2).header).unwrap().situation, Situation::Same);
+    assert_eq!(pc.vlyget.look(&make(V2)).unwrap().situation, Situation::Same);
 
     // Back to the original, which is only in the kept package.
     let program = || vlyget_core::package::hash_file(&pc.program()).unwrap();
@@ -318,7 +318,7 @@ fn an_app_that_updated_itself_without_a_way_back() {
 
     // A program that doesn't say which version it is could be a newer one.
     std::fs::write(pc.program(), "something else").unwrap();
-    assert_eq!(pc.vlyget.look(&make(V3).header).unwrap().situation, Situation::Unknown);
+    assert_eq!(pc.vlyget.look(&make(V3)).unwrap().situation, Situation::Unknown);
     assert_eq!(kind(pc.vlyget.install(&make(V3), PLAIN, &mut Silent)), Kind::Conflict);
     pc.vlyget.install(&make(V3), Options { repair: true, ..PLAIN }, &mut Silent).unwrap();
     assert_eq!(pc.active(), "3.0.0");
@@ -530,7 +530,7 @@ fn a_damaged_package_changes_nothing() {
     std::fs::write(&path, bytes).unwrap();
     let before = pc.everything();
     let bad = pc.vlyget.open(&path).unwrap(); // only its files are wrong
-    assert_eq!(kind(pc.vlyget.install(&bad, PLAIN, &mut Silent)), Kind::Untrusted);
+    assert_eq!(kind(pc.vlyget.install(&bad, PLAIN, &mut Silent)), Kind::Damaged);
     assert_same(pc.everything(), &before, "it should have changed nothing");
 }
 

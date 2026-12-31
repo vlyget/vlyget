@@ -3,9 +3,9 @@
 use crate::envelope::{self, hex};
 use crate::error::{Doing, Error, Kind, Result};
 use crate::events::{Event, Observer};
+use crate::github::Repo;
 use crate::header::Header;
 use crate::transaction;
-use crate::trust::{Purpose, Trust, TrustedKey};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -18,14 +18,15 @@ const LARGEST_WINDOW: u32 = 23;
 /// Windows puts where a file came from in this stream.
 const ZONE: &str = ":Zone.Identifier";
 
-/// A package whose signature is right. Its files are only checked when they're unpacked.
+/// A package whose header is good. Its files are only checked when they're unpacked.
 #[derive(Debug)]
 pub struct Package {
     pub header: Header,
     pub path: PathBuf,
     /// Of the `.vly`.
     pub size: u64,
-    pub signed_by: String,
+    /// The repository that it was downloaded from. A file could be from anywhere.
+    pub source: Option<Repo>,
     /// Stays open so that nothing can replace what was checked.
     file: File,
     /// Where the files start.
@@ -34,32 +35,29 @@ pub struct Package {
 }
 
 impl Package {
-    pub fn open(path: &Path, trust: &Trust) -> Result<Self> {
+    pub fn open(path: &Path) -> Result<Self> {
         let mut file = File::options().read(true).share_mode(FILE_SHARE_READ.0).open(path).map_err(|error| {
             let kind = if error.kind() == std::io::ErrorKind::NotFound { Kind::NotFound } else { Kind::Failed };
             Error::new(kind, format!("Could not open {}: {error}", path.display()), "Check the path and try again.")
         })?;
         let size = file.metadata().doing(|| format!("read {}", path.display()))?.len();
-        let opened = envelope::open(&mut file, Purpose::Package, trust)?;
-        let header = Header::read(&opened.json)?;
-        let expected = opened.length + header.files.iter().map(|file| file.packed).sum::<u64>();
+        let (json, start) = envelope::open(&mut file)?;
+        let header = Header::read(&json)?;
+        let expected = start + header.files.iter().map(|file| file.packed).sum::<u64>();
         if size != expected {
-            return Err(Error::untrusted(if size < expected {
+            return Err(Error::damaged(if size < expected {
                 "The end of this package is missing. The download may have stopped early."
             } else {
                 "There's something after the end of this package that doesn't belong to it."
             }));
         }
         let zone = std::fs::read(with_suffix(path, ZONE)).ok().filter(|zone| zone.len() <= 4096);
-        Ok(Self {
-            header,
-            path: path.into(),
-            size,
-            signed_by: opened.key.owner.clone(),
-            file,
-            start: opened.length,
-            zone,
-        })
+        Ok(Self { header, path: path.into(), size, source: None, file, start, zone })
+    }
+
+    /// Lets Windows check its programs like those of any other download.
+    pub fn mark_as_download(&mut self, url: &str) {
+        self.zone.get_or_insert_with(|| format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={url}\r\n").into_bytes());
     }
 
     /// Of the whole `.vly`.
@@ -75,7 +73,10 @@ impl Package {
             file.seek(SeekFrom::Start(0))?;
             let mut to = File::create_new(path)?;
             std::io::copy(&mut file, &mut to)?;
-            to.sync_all()
+            to.sync_all()?;
+            drop(to);
+            // So that going back to it later is no way around SmartScreen.
+            self.zone.as_ref().map_or(Ok(()), |zone| std::fs::write(with_suffix(path, ZONE), zone))
         };
         copy().doing(|| format!("write {}", path.display()))
     }
@@ -194,7 +195,7 @@ impl Package {
         to: &mut impl Write,
         progress: &mut dyn FnMut(u64),
     ) -> Result<()> {
-        let damaged = || Error::untrusted(format!("{} in this package is damaged.", entry.path));
+        let damaged = || Error::damaged(format!("{} in this package is damaged.", entry.path));
         let mut file = &self.file;
         file.seek(SeekFrom::Start(at)).doing(|| format!("read {}", self.path.display()))?;
         let mut packed = file.take(entry.packed);
@@ -256,19 +257,14 @@ pub fn pack(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
 }
 
 /// Puts a package together. `files` are already packed, in the order of the header.
-pub fn write(
-    header: &Header,
-    files: &[Vec<u8>],
-    key: &TrustedKey,
-    sign: impl FnOnce(&[u8]) -> [u8; 64],
-) -> Result<Vec<u8>> {
+pub fn write(header: &Header, files: &[Vec<u8>]) -> Result<Vec<u8>> {
     let json = serde_json::to_vec(header).doing(|| "write the header".into())?;
-    if json.len() > envelope::LARGEST_PACKAGE_HEADER {
+    if json.len() > envelope::LARGEST_HEADER {
         return Err(Error::failed("The header would be too large.", "Use fewer files."));
     }
-    // Whatever VlyGet would refuse shouldn't be signed.
+    // Whatever VlyGet would refuse shouldn't be made.
     Header::read(&json)?;
-    let mut bytes = envelope::seal(Purpose::Package, &key.public, &json, sign);
+    let mut bytes = envelope::seal(&json);
     files.iter().for_each(|file| bytes.extend_from_slice(file));
     Ok(bytes)
 }

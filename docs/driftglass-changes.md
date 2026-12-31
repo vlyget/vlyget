@@ -18,9 +18,8 @@ have what's below.
 ## For each release
 
 The release workflow makes the `.vly` and attaches it next to the `.exe`, once
-[signing on GitHub](publishing.md#letting-github-sign-an-app) is turned on. `src/update.rs` ignores files it doesn't
-know, so older versions keep working. Then add it to the catalog. The two have the same `.exe`, so the website can link
-to that with `vlyget-publish add … --exe …`.
+[`VLYGET_COMMIT` is set](publishing.md#an-app). `src/update.rs` ignores files it doesn't know, so older versions keep
+working. There's nothing else to do: VlyGet finds the release by itself.
 
 To make one yourself, pack the `driftglass.exe` that the workflow attached, and not one that you built. `vlyget.json`
 has no version, so add `--version` with the one of the release.

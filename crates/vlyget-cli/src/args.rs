@@ -4,11 +4,12 @@ use lexopt::prelude::*;
 use vlyget_core::{Error, Kind, Result};
 
 pub const HELP: &str = "\
-VlyGet installs and updates vlyth's apps.
+VlyGet installs and updates Windows apps from their repositories on GitHub.
 
-  vlyget search [TEXT]           Look for apps in the catalog
+  vlyget search [TEXT]           Look for apps in the catalog, which were all approved
   vlyget info APP                Show more about an app
-  vlyget install APP...          Install apps by name, a version as APP@1.2.3, or .vly files
+  vlyget install APP...          Install apps by name, by address or from .vly files. APP@1.2.3 for a version
+  vlyget https://github.com/...  Short for: vlyget install https://github.com/...
   vlyget update                  Show which apps have a newer version
   vlyget update APP | --all      Update one app, or all of them
   vlyget uninstall APP           Remove an app. Its settings stay, unless you add --purge
@@ -129,7 +130,10 @@ impl Args {
                     .ok_or_else(|| format!("There's no option --{name}"))?,
                 Value(value) => {
                     let value = value.string().map_err(|error| error.to_string())?;
-                    if args.command.is_empty() {
+                    if args.command.is_empty() && vlyget_core::github::is_address(&value) {
+                        args.command = "install".into();
+                        args.values.push(value)
+                    } else if args.command.is_empty() {
                         args.command = value
                     } else {
                         args.values.push(value)
@@ -194,6 +198,8 @@ mod tests {
     fn commands_and_options() {
         let args = parse("install a.vly b -y --json").unwrap();
         assert!(args.command == "install" && args.values == ["a.vly", "b"] && args.yes && args.json && !args.quiet);
+        let args = parse("https://github.com/a/b -y").unwrap();
+        assert!(args.command == "install" && args.values == ["https://github.com/a/b"] && args.yes);
         assert_eq!(parse("").unwrap().command, "help");
         assert_eq!(parse("install --help").unwrap().command, "help");
         assert_eq!(parse("--version").unwrap().command, "version");

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "apps": [
+    {
+      "id": "driftglass",
+      "name": "Driftglass",
+      "description": "Docks, Start menu and quick settings for Windows 11",
+      "repo": "https://github.com/driftglass-tb/driftglass",
+      "keywords": [
+        "dock",
+        "taskbar",
+        "start menu"
+      ]
+    },
+    {
+      "id": "vlyget",
+      "name": "VlyGet",
+      "description": "Installs and updates Windows apps from their repositories on GitHub",
+      "repo": "https://github.com/vlyget/vlyget",
+      "keywords": [
+        "package manager"
+      ]
+    }
+  ]
+}

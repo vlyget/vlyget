@@ -29,6 +29,7 @@ features = [
 ]
 
 [dev-dependencies]
+serde_json = { workspace = true }
 vlyget-core = { workspace = true, features = ["test-hooks"] }
 
 [build-dependencies]

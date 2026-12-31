@@ -1,4 +1,4 @@
-//! The details of a package, as in `vlyget.json` and in the signed header.
+//! The details of a package, as in `vlyget.json` and in the header of a package.
 //!
 //! The two are the same, except that the header has the size and SHA-256 of each file.
 //! docs/schema has both as a JSON Schema.
@@ -204,7 +204,7 @@ impl Manifest {
 }
 
 impl Header {
-    /// Only for bytes whose signature is right.
+    /// Checks everything in it.
     pub fn read(json: &[u8]) -> Result<Self> {
         let read = || {
             let header: Self = parse(json)?;
@@ -214,7 +214,7 @@ impl Header {
         };
         read().map_err(|problem: String| Error {
             next: "It may need a newer VlyGet.".into(),
-            ..Error::untrusted(format!("This package can't be used: {problem}."))
+            ..Error::damaged(format!("This package can't be used: {problem}."))
         })
     }
 

@@ -5,18 +5,19 @@ mod jobs;
 mod show;
 
 use args::Args;
-use jobs::Job;
+use jobs::{Job, Source};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use show::Screen;
 use std::path::Path;
 use std::process::ExitCode;
 use vlyget_core::app::{Actual, Status};
-use vlyget_core::catalog::{Advice, Catalog};
+use vlyget_core::catalog::{Advice, Listed};
 use vlyget_core::doctor::Finding;
+use vlyget_core::github::Repo;
 use vlyget_core::install::{Installed, Options};
 use vlyget_core::places::OWN_ID;
-use vlyget_core::{Error, Kind, Places, Result, Version, VlyGet, online};
+use vlyget_core::{Error, Kind, Places, Result, Version, VlyGet};
 
 fn main() -> ExitCode {
     let args = match Args::read() {
@@ -89,25 +90,47 @@ fn run(args: &Args, screen: &mut Screen) -> Result<()> {
 
 /// Shows what's newer, or installs it.
 fn update(vlyget: &VlyGet, args: &Args, only: Option<&str>, screen: &mut Screen) -> Result<()> {
-    let catalog = vlyget.recent_catalog(screen)?;
     let mut installed = match only {
         Some(id) => vec![vlyget.status(id)?],
         None => vlyget.list()?,
     };
-    if let Some(id) = only.filter(|id| catalog.app(id).is_none()) {
-        return Err(jobs::not_in_catalog(id));
+    vlyget.catalog_if_possible(screen)?;
+    let mut unchecked = Vec::new();
+    for status in &mut installed {
+        let (id, name) = (&status.id, &status.app.active.header.name);
+        let Some(repo) = vlyget.source(id, status.app.active.source.as_ref()) else {
+            let what = format!("{name} was installed from a file, so VlyGet doesn't know where its updates are.");
+            let next = "Install it once by the address of its repository. From then on it's updated from there.";
+            if only.is_some() {
+                return Err(Error::new(Kind::NotFound, what, next));
+            }
+            screen.say(format!("{what} {next}"));
+            continue;
+        };
+        match vlyget.releases(&repo, screen) {
+            Ok(_) => {}
+            Err(error) if only.is_some() || error.kind == Kind::Cancelled => return Err(error),
+            // The others can still be updated.
+            Err(error) => {
+                screen.warn(&format!("{name} couldn't be checked for updates. {}", error.what));
+                unchecked.push(id.clone());
+                continue;
+            }
+        }
+        let version = status.version().unwrap_or(status.app.active.version);
+        status.advice = vlyget.advice(id, status.app.active.source.as_ref(), version);
     }
     // The newest VlyGet is only needed for the next time.
     installed.sort_by_key(|status| status.id == OWN_ID);
     let mut jobs = Vec::new();
     let mut found = Vec::new();
-    for status in &installed {
+    for status in installed.iter().filter(|status| !unchecked.contains(&status.id)) {
         let (id, name) = (&status.id, &status.app.active.header.name);
         let version = version_text(status);
         let to = match &status.advice {
             Advice::Newer(newer) => *newer,
-            Advice::Withdrawn { reason, instead } => {
-                screen.warn(&withdrawn_text(status, reason, *instead));
+            Advice::Blocked { instead, .. } => {
+                screen.warn(&blocked_text(status).unwrap_or_default());
                 match instead {
                     // Going back needs someone who asked for this app.
                     Some(instead) if status.version() < Some(*instead) || only.is_some() => *instead,
@@ -129,13 +152,14 @@ fn update(vlyget: &VlyGet, args: &Args, only: Option<&str>, screen: &mut Screen)
             if only.is_none() && !args.all {
                 screen.say(format!("{name} {version} can be updated to {to}"));
             }
-            jobs.push(Job::named(id, Some(to)));
+            jobs.push(Job { is_known: true, ..Job::named(id, Some(to)) });
         }
     }
-    if found.is_empty() {
+    if found.is_empty() && unchecked.is_empty() {
         screen.say(if only.is_some() { "It's up to date." } else { "Everything is up to date." });
     }
     screen.set("updates", found.into());
+    screen.set("unchecked", unchecked.into());
     if only.is_none() && !args.all {
         if !jobs.is_empty() {
             screen.say("\nTo update them, run: vlyget update --all");
@@ -178,16 +202,21 @@ fn doctor(vlyget: &VlyGet, can_fix: bool, screen: &mut Screen) -> Result<()> {
     Err(if fixed.is_empty() { error } else { error.with_changed(format!("{} were repaired.", fixed.len())) })
 }
 
-fn withdrawn_text(status: &Status, reason: &str, instead: Option<Version>) -> String {
+/// None if it isn't blocked.
+fn blocked_text(status: &Status) -> Option<String> {
+    let Advice::Blocked { reason, instead, is_whole_app } = &status.advice else { return None };
     let (id, name) = (&status.id, &status.app.active.header.name);
-    let start = format!("{name} {} was withdrawn: {}.", version_text(status), reason.trim_end_matches('.'));
-    match instead {
-        Some(instead) if status.version() > Some(instead) => format!(
+    if *is_whole_app {
+        return Some(format!("{name} is blocked: {reason}. You should remove it: vlyget uninstall {id}"));
+    }
+    let start = format!("{name} {} is blocked: {reason}.", version_text(status));
+    Some(match instead {
+        Some(instead) if status.version() > Some(*instead) => format!(
             "{start} The newest good version is {instead}, which is older. To go back: vlyget install {id} --allow-older"
         ),
         Some(instead) => format!("{start} To get {instead}, which is good: vlyget install {id}"),
-        None => format!("{start} There's no good version at the moment."),
-    }
+        None => format!("{start} To look for a good version: vlyget update {id}"),
+    })
 }
 
 fn search(vlyget: &VlyGet, text: &str, screen: &mut Screen) -> Result<()> {
@@ -200,13 +229,11 @@ fn search(vlyget: &VlyGet, text: &str, screen: &mut Screen) -> Result<()> {
     let width = found.iter().map(|app| app.id.len()).max().unwrap_or(0);
     let mut list = Vec::new();
     for app in found {
-        let latest = app.latest.map(|latest| latest.to_string());
         let have = installed.iter().find(|status| status.id == app.id).map(version_text);
         let note = have.as_ref().map_or(String::new(), |have| format!(" (you have {have})"));
-        let shown = latest.clone().unwrap_or("withdrawn".into());
-        screen.say(format!("{:width$}  {shown:<9}  {}{note}", app.id, app.description));
+        screen.say(format!("{:width$}  {}{note}", app.id, app.description));
         list.push(json!({
-            "id": app.id, "name": app.name, "description": app.description, "latest": latest, "installed": have,
+            "id": app.id, "name": app.name, "description": app.description, "repo": app.repo, "installed": have,
         }));
     }
     screen.set("apps", list.into());
@@ -214,15 +241,9 @@ fn search(vlyget: &VlyGet, text: &str, screen: &mut Screen) -> Result<()> {
 }
 
 fn refresh(vlyget: &VlyGet, screen: &mut Screen) -> Result<()> {
-    let catalog = vlyget.refresh(screen)?.catalog;
-    let (count, expires) = (catalog.apps.len(), catalog.expires.day());
-    screen.say(format!("This is catalog number {}, with {count} apps. It's good until {expires}.", catalog.serial));
-    if catalog.is_expired() {
-        screen.warn(&online::expired(&catalog));
-    }
-    screen.set("serial", catalog.serial.into());
+    let count = vlyget.refresh(screen)?.apps.len();
+    screen.say(format!("The catalog has {count} apps. To look for updates: vlyget update"));
     screen.set("apps", count.into());
-    screen.set("expires", json!(catalog.expires));
     Ok(())
 }
 
@@ -259,6 +280,9 @@ struct AppListItem {
     /// Only matters if it's pinned. Otherwise the newest one is installed.
     version: Version,
     pinned: bool,
+    /// Where it's from. Without it, the catalog has to have the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repo: Option<Repo>,
 }
 
 fn export(vlyget: &VlyGet, args: &Args, path: &str, screen: &mut Screen) -> Result<()> {
@@ -270,6 +294,7 @@ fn export(vlyget: &VlyGet, args: &Args, path: &str, screen: &mut Screen) -> Resu
         version: status.version().unwrap_or(status.app.active.version),
         id: status.id,
         pinned: status.app.pinned,
+        repo: status.app.active.source,
     };
     let list = AppList { vlyget_list: 1, apps: vlyget.list()?.into_iter().map(item).collect() };
     let json = serde_json::to_vec_pretty(&list).expect("it's only text and numbers");
@@ -305,19 +330,15 @@ fn import(vlyget: &VlyGet, args: &Args, path: &str, screen: &mut Screen) -> Resu
         screen.set("results", json!([]));
         return Ok(());
     }
-    let catalog = vlyget.recent_catalog(screen)?;
-    let mut jobs = Vec::new();
-    for item in wanted.iter() {
-        let release = catalog.app(&item.id).and_then(|app| app.release(item.version));
-        let has_it = release.is_some_and(|release| release.withdrawn.is_none());
-        if item.pinned && !has_it && catalog.app(&item.id).is_some() {
-            screen.warn(&format!(
-                "{} was pinned to {}, which the catalog no longer offers. The newest version is installed and pinned instead.",
-                item.id, item.version
-            ));
-        }
-        jobs.push(Job::named(&item.id, (item.pinned && has_it).then_some(item.version)));
-    }
+    let job = |item: &AppListItem| {
+        let version = item.pinned.then_some(item.version);
+        let source = match &item.repo {
+            Some(repo) => Source::Address(repo.clone(), version),
+            None => Source::Name(item.id.clone(), version),
+        };
+        Job { or_newest: true, ..Job::new(&item.id, source) }
+    };
+    let jobs = wanted.iter().map(job).collect();
     let done = jobs::run(vlyget, args, jobs, screen)?;
     if !args.dry_run {
         for item in wanted.iter().filter(|item| item.pinned) {
@@ -443,7 +464,7 @@ fn notes(status: &Status) -> Vec<String> {
     }
     match &status.advice {
         Advice::Newer(newer) => notes.push(format!("{newer} is available")),
-        Advice::Withdrawn { .. } => notes.push("WITHDRAWN".into()),
+        Advice::Blocked { .. } => notes.push("BLOCKED".into()),
         _ => {}
     }
     if status.is_running {
@@ -462,17 +483,17 @@ fn to_json(status: &Status) -> serde_json::Value {
         "updatedItself": matches!(status.actual, Actual::UpdatedItself(_)) || app.active.updated_itself.is_some(),
         "isDamaged": status.is_damaged(),
         "isRunning": status.is_running,
+        "repo": app.active.source,
         "previous": app.previous.as_ref().map(|kept| kept.version.to_string()),
         "installed": app.installed,
         "pinned": app.pinned,
         "newer": match status.advice { Advice::Newer(newer) => Some(newer), _ => None },
-        "withdrawn": match &status.advice { Advice::Withdrawn { reason, .. } => Some(reason), _ => None },
+        "blocked": match &status.advice { Advice::Blocked { reason, .. } => Some(reason), _ => None },
     })
 }
 
 fn list(vlyget: &VlyGet, screen: &mut Screen) -> Result<()> {
     let all = vlyget.list()?;
-    warn_if_expired(vlyget, screen);
     if all.is_empty() {
         screen.say("VlyGet hasn't installed any apps.");
     }
@@ -483,46 +504,43 @@ fn list(vlyget: &VlyGet, screen: &mut Screen) -> Result<()> {
         let line = format!("{:ids$}  {:versions$}  {}", status.id, version_text(status), notes(status).join(", "));
         screen.say(line.trim_end());
     }
-    warn_about_withdrawn(&all, screen);
+    warn_about_blocked(&all, screen);
     screen.set("apps", all.iter().map(to_json).collect::<Vec<_>>().into());
     Ok(())
 }
 
-fn warn_if_expired(vlyget: &VlyGet, screen: &mut Screen) {
-    if let Some(warning) = vlyget.expiry_warning() {
-        screen.warn(&warning);
-    }
-}
-
-fn warn_about_withdrawn(all: &[Status], screen: &mut Screen) {
-    for status in all {
-        if let Advice::Withdrawn { reason, instead } = &status.advice {
-            screen.warn(&withdrawn_text(status, reason, *instead));
-        }
-    }
+fn warn_about_blocked(all: &[Status], screen: &mut Screen) {
+    all.iter().filter_map(blocked_text).for_each(|text| screen.warn(&text));
 }
 
 /// About an app that isn't installed.
-fn info_from_catalog(catalog: &Catalog, id: &str, screen: &mut Screen) -> Result<()> {
-    let app = catalog.app(id).ok_or_else(|| jobs::not_in_catalog(id))?;
+fn info_from_catalog(vlyget: &VlyGet, app: &Listed, screen: &mut Screen) -> Result<()> {
     screen.say(format!("{} (not installed)", app.name));
     screen.say(format!("  {}", app.description));
-    screen.say(format!("  Homepage   {}", app.homepage));
-    screen.say(format!("  License    {}", app.license));
-    screen.say("  Versions:");
-    for release in &app.versions {
-        let note = release.withdrawn.as_ref().map_or(String::new(), |reason| format!("  WITHDRAWN: {reason}"));
+    screen.say(format!("  From       {}", app.repo));
+    screen.set("listed", json!(app));
+    if let Some(reason) = &app.blocked {
+        screen.warn(&format!("{} is blocked, so it can't be installed: {reason}", app.name));
+        return Ok(());
+    }
+    let releases = match vlyget.releases(&app.repo, screen) {
+        Ok(releases) => releases,
+        Err(error) if error.kind == Kind::Cancelled => return Err(error),
+        Err(error) => {
+            screen.warn(&format!("Its versions aren't known. {}", error.what));
+            return Ok(());
+        }
+    };
+    screen.say(if releases.is_empty() { "  It has no release for VlyGet yet." } else { "  Versions:" });
+    for release in &releases {
+        let note = app.blocks(release.version).map_or(String::new(), |reason| format!("  BLOCKED: {reason}"));
         let size = show::size(release.size);
         screen.say(format!("  - {:<9} {}  {size:>8}{note}", release.version.to_string(), release.released));
     }
-    if !app.changes.is_empty() {
-        screen.say("  What it does, according to its developer:");
-        app.changes.iter().for_each(|line| screen.say(format!("  - {line}")));
+    if !releases.is_empty() {
+        screen.say(format!("\nTo install it: vlyget install {}", app.id));
     }
-    if app.latest.is_some() {
-        screen.say(format!("\nTo install it: vlyget install {id}"));
-    }
-    screen.set("listed", json!(app));
+    screen.set("releases", json!(releases));
     Ok(())
 }
 
@@ -530,7 +548,8 @@ fn info(vlyget: &VlyGet, id: &str, screen: &mut Screen) -> Result<()> {
     let status = match vlyget.status(id) {
         Err(error) if error.kind == Kind::NotFound => {
             let catalog = vlyget.recent_catalog(screen)?;
-            return info_from_catalog(&catalog, id, screen);
+            let app = catalog.app(id).ok_or_else(|| jobs::not_in_catalog(id))?;
+            return info_from_catalog(vlyget, app, screen);
         }
         status => status?,
     };
@@ -538,11 +557,12 @@ fn info(vlyget: &VlyGet, id: &str, screen: &mut Screen) -> Result<()> {
     screen.say(format!("{} {}", header.name, version_text(&status)));
     screen.say(format!("  {}", header.description));
     let mut facts = vec![("Homepage", header.homepage.clone()), ("License", header.license.clone())];
-    // Nobody signed what an app downloaded by itself.
-    let is_as_signed = status.actual == Actual::AsRecorded && app.active.updated_itself.is_none();
-    if is_as_signed {
-        facts.push(("Signed by", app.active.signed_by.clone()));
-    }
+    let source = app.active.source.as_ref();
+    facts.push(match source {
+        Some(repo) if vlyget.is_approved(id, source) => ("From", format!("{repo}, which is in the catalog")),
+        Some(repo) => ("From", repo.to_string()),
+        None => ("From", "a file".into()),
+    });
     facts.push(("Installed", format!("{} in {}", app.installed.day(), vlyget.places.current(id).display())));
     if let Some(previous) = &app.previous {
         facts.push(("Previous", format!("{} (vlyget rollback {id})", previous.version)));
@@ -558,27 +578,20 @@ fn info(vlyget: &VlyGet, id: &str, screen: &mut Screen) -> Result<()> {
         facts.push(("State", notes.join(", ")));
     }
     facts.iter().for_each(|(name, value)| screen.say(format!("  {name:<10} {value}")));
-    warn_if_expired(vlyget, screen);
-    warn_about_withdrawn(std::slice::from_ref(&status), screen);
+    warn_about_blocked(std::slice::from_ref(&status), screen);
     screen.set("app", to_json(&status));
     screen.set("details", json!(header));
     Ok(())
 }
 
 fn inspect(vlyget: &VlyGet, path: &str, screen: &mut Screen) -> Result<()> {
-    let opened = vlyget.open(Path::new(path)).and_then(|package| package.check().map(|()| package));
-    let package = opened.map_err(|error| match error.kind {
-        Kind::Untrusted => {
-            screen.set("trusted", false.into());
-            Error { what: format!("{path} is NOT TRUSTED. {}", error.what), ..error }
-        }
+    let package = vlyget.open(Path::new(path)).and_then(|package| package.check().map(|()| package));
+    let package = package.map_err(|error| match error.kind {
+        Kind::Damaged => Error { what: format!("{path} CAN'T BE USED. {}", error.what), ..error },
         _ => error,
     })?;
     let header = &package.header;
-    screen.say(format!(
-        "{path} is trusted. It's signed by {}, and every file in it is as it was signed.",
-        package.signed_by
-    ));
+    screen.say(format!("{path} is complete and not damaged. That doesn't show who made it."));
     screen.say(format!("\n{} {} ({})", header.name, header.version, header.id));
     screen.say(format!("  {}", header.description));
     screen.say(format!("  Homepage   {}", header.homepage));
@@ -590,7 +603,7 @@ fn inspect(vlyget: &VlyGet, path: &str, screen: &mut Screen) -> Result<()> {
         show::size(header.size())
     ));
     header.files.iter().for_each(|file| screen.say(format!("  {:>9}  {}", show::size(file.size), file.path)));
-    let setup = vlyget.look(header).map(|look| look.setup.describe(&vlyget.places, header));
+    let setup = vlyget.look(&package).map(|look| look.setup.describe(&vlyget.places, header));
     match setup {
         Ok(setup) => {
             screen.say("\nVlyGet would:");
@@ -598,14 +611,13 @@ fn inspect(vlyget: &VlyGet, path: &str, screen: &mut Screen) -> Result<()> {
         }
         Err(error) => screen.warn(&error.what),
     }
-    warn_if_expired(vlyget, screen);
-    match vlyget.advice(&header.id, header.version) {
+    match vlyget.advice(&header.id, None, header.version) {
         Advice::Newer(newer) => screen.warn(&format!("There's a newer version, {newer}.")),
-        Advice::Withdrawn { reason, .. } => {
-            screen.warn(&format!("This version was withdrawn, so it can't be installed: {reason}"));
+        Advice::Blocked { reason, .. } => {
+            screen.warn(&format!("This version is blocked, so it can't be installed: {reason}"));
         }
         Advice::Unchecked(why) => {
-            screen.warn(&format!("VlyGet couldn't check whether this version is outdated or was withdrawn: {why}."));
+            screen.warn(&format!("VlyGet couldn't check whether this version is outdated or blocked: {why}."));
         }
         Advice::NotListed | Advice::Newest => {}
     }
@@ -613,8 +625,6 @@ fn inspect(vlyget: &VlyGet, path: &str, screen: &mut Screen) -> Result<()> {
         screen.say("\nWhat the app does, according to its developer:");
         header.changes.iter().for_each(|line| screen.say(format!("  - {line}")));
     }
-    screen.set("trusted", true.into());
-    screen.set("signedBy", package.signed_by.clone().into());
     screen.set("sha256", package.sha256()?.into());
     screen.set("size", package.size.into());
     screen.set("details", json!(header));

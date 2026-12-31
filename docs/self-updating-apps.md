@@ -19,7 +19,7 @@ contain what its name says.
 
 Before every decision, VlyGet looks at the `run` program in the active folder:
 
-1. Its SHA-256 matches the signed header: it's the version in the record.
+1. Its SHA-256 matches the header: it's the version in the record.
 2. It doesn't match, but has an ordinary version (`1.2.3`) in its Windows version resource:
    **that** is the installed version. The state is *updated itself*.
 3. It doesn't match and has no readable version: the state is *changed*, version unknown.
@@ -34,12 +34,12 @@ package's version in its version resource, because step 2 depends on it.
 ## Never going back by accident
 
 "Is this newer?" is always answered with the version that is really there. If the app is
-already at or past the version in the catalog, `update` does nothing. Installing an older
+already at or past the newest release, `update` does nothing. Installing an older
 package needs the same confirmation as any other downgrade.
 
 ## Rollback
 
-An in-place update destroys the original files, so VlyGet keeps the signed `.vly` of the
+An in-place update destroys the original files, so VlyGet keeps the `.vly` of the
 active and previous version of a self-updating app, in `apps\<id>\packages`. For Driftglass
 that costs about 700 KB each.
 
@@ -56,7 +56,7 @@ When VlyGet replaces or rolls back an app that updated itself:
 |---|---|---|
 | 0.5.2, updated itself to 0.6.0 | `rollback` | 0.5.2 from its kept package; previous is 0.6.0 |
 | the same | `update` to 0.7.0 | 0.7.0; previous is 0.6.0 |
-| the same, catalog has 0.6.0 | `update` | nothing to do |
+| the same, newest release is 0.6.0 | `update` | nothing to do |
 | then after a rollback to 0.5.2 | `rollback` again | 0.6.0, exactly as the app left it |
 
 All of this is one transaction, like any other change. If a step fails, the folder gets its old
@@ -65,7 +65,7 @@ name back and `current` still points to it.
 ## Limits
 
 - **VlyGet can't vouch for what the app downloaded.** Its own updater decides what to trust.
-  VlyGet shows such a version as "updated itself", never as "signed by vlyth".
+  VlyGet shows such a version as "updated itself".
 - **The version comes from the program**, and is only as honest as the program.
 - **Only the `run` program is checked for the version.** An app that updates other files but
   not that one looks unchanged. Repairing it puts every file from the package back.
@@ -77,5 +77,5 @@ name back and `current` still points to it.
   app's folder isn't noticed.
 - **If the kept package is missing or damaged**, the original version can't be brought back.
   Rollback then says so and changes nothing.
-- **Versions withdrawn in the catalog** are matched by number, so a copy that updated itself to a
-  withdrawn version gets the same warning.
+- **Versions blocked in the catalog** are matched by number, so a copy that updated itself to a
+  blocked version gets the same warning.

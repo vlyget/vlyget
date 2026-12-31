@@ -1,6 +1,6 @@
 [package]
 name = "vlyget-cli"
-description = "Installs, updates and removes vlyth's apps from the terminal"
+description = "Installs, updates and removes Windows apps from the terminal"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

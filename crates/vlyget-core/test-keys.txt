@@ -1,5 +1,0 @@
-# TEST KEYS. Everyone can see the private halves, in src/testkit. Only builds with the test-hooks
-# feature trust these, and a release build with one of them fails.
-package 8677ceb7f403b7e87ab3b1d26445111739d7d5839f023a8f7bc6b1f64443055d TEST
-package 1cf0ccdaf3cc16337a9685d29af123fc837f76ccfe1c1d50f0d66d1978530312 TEST
-catalog 7d4c2f0f0c38778e1aaad2ab7f6b9658b3a769e9f3af87ec97ee202aeef67992 TEST

@@ -2,22 +2,43 @@
 
 use vlyget_core::app::Status;
 use vlyget_core::catalog::Advice;
+use vlyget_core::github::Repo;
 use vlyget_core::header::Header;
 use vlyget_core::install::{Look, Options, Situation, check_pc};
-use vlyget_core::{Error, Kind, Version, VlyGet};
+use vlyget_core::{Error, Kind, Package, Version, VlyGet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Page {
     pub title: String,
     pub subtitle: String,
-    /// Who signed it. None if that isn't known.
-    pub signed_by: Option<String>,
+    pub origin: Option<Origin>,
     /// Shows a warning sign in place of the app's icon.
     pub is_bad: bool,
     pub blocks: Vec<Block>,
     pub has_progress: bool,
     /// The last one is the main one.
     pub buttons: Vec<Button>,
+}
+
+/// Where a package comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    pub text: String,
+    /// Whether it's from where the catalog says.
+    pub is_approved: bool,
+}
+
+impl Origin {
+    pub fn of(vlyget: &VlyGet, package: &Package) -> Self {
+        let is_approved = vlyget.is_approved(&package.header.id, package.source.as_ref());
+        let place = |repo: &Repo| format!("github.com/{}/{}", repo.owner, repo.name);
+        let text = match &package.source {
+            Some(repo) if is_approved => format!("✓ In the catalog, from {}", place(repo)),
+            Some(repo) => format!("From {}, not in the catalog", place(repo)),
+            None => "From a file".into(),
+        };
+        Self { text, is_approved }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +71,14 @@ pub enum Action {
     Settings,
 }
 
+impl Page {
+    /// The lists can be long, so what matters goes above them.
+    fn insert_before_lists(&mut self, block: Block) {
+        let heading = self.blocks.iter().position(|block| matches!(block, Block::Heading(_)));
+        self.blocks.insert(heading.unwrap_or(self.blocks.len()), block);
+    }
+}
+
 const PLAIN: Options = Options { force: false, older: false, repair: false, keep_both: false, keep_apps: false };
 const OLDER: Options = Options { older: true, ..PLAIN };
 const REPAIR: Options = Options { repair: true, ..PLAIN };
@@ -67,19 +96,20 @@ fn sentence(text: &str) -> String {
 }
 
 /// The part that's always the same.
-fn start(header: &Header, signed_by: &str, versions: String) -> Page {
+fn start(header: &Header, origin: &Origin, versions: String) -> Page {
     Page {
         title: header.name.clone(),
         subtitle: format!("{versions} · {} · {}", size(header.size()), header.license),
-        signed_by: Some(signed_by.into()),
+        origin: Some(origin.clone()),
         ..Page::default()
     }
 }
 
-/// A package that's signed, and what can be done with it on this PC.
-pub fn for_package(vlyget: &VlyGet, header: &Header, signed_by: &str) -> Page {
-    let mut page = start(header, signed_by, format!("Version {}", header.version));
-    let looked = check_pc(header).and_then(|()| vlyget.look(header));
+/// A good package, and what can be done with it on this PC.
+pub fn for_package(vlyget: &VlyGet, package: &Package) -> Page {
+    let (header, origin) = (&package.header, Origin::of(vlyget, package));
+    let mut page = start(header, &origin, format!("Version {}", header.version));
+    let looked = check_pc(header).and_then(|()| vlyget.look(package));
     let look = match looked {
         Ok(look) => look,
         Err(error) => {
@@ -88,8 +118,22 @@ pub fn for_package(vlyget: &VlyGet, header: &Header, signed_by: &str) -> Page {
             return page;
         }
     };
+    if let Some((what, next)) = &look.stranger {
+        page.blocks = vec![note("This isn't the app that it says", what.as_str()), Block::Text(next.clone())];
+        page.buttons = vec![button("Close", Action::Close)];
+        return page;
+    }
     let status = vlyget.status(&header.id).ok();
     fill(&mut page, header, &look, status.as_ref());
+    let can_install = page.buttons.iter().any(|button| matches!(button.action, Action::Install(_)));
+    if can_install && !origin.is_approved {
+        let text = if package.source.is_some() {
+            "Nobody checked this app for VlyGet. Only install it if you trust who made it."
+        } else {
+            "VlyGet can't tell who made this file. Only install it if you trust where you got it."
+        };
+        page.insert_before_lists(Block::Text(text.into()));
+    }
     page
 }
 
@@ -99,9 +143,9 @@ fn fill(page: &mut Page, header: &Header, look: &Look, status: Option<&Status>) 
     let close = || button("Close", Action::Close);
     let open = || button("Open", Action::Open);
 
-    if let Advice::Withdrawn { reason, instead } = &look.catalog {
-        page.blocks =
-            vec![note("This version was withdrawn", sentence(reason)), Block::Text("It can't be installed.".into())];
+    if let Advice::Blocked { reason, instead, is_whole_app } = &look.catalog {
+        let what = if *is_whole_app { "This app is blocked" } else { "This version is blocked" };
+        page.blocks = vec![note(what, sentence(reason)), Block::Text("It can't be installed.".into())];
         page.buttons = match instead {
             Some(instead) if installed == Some(*instead) && !look.is_damaged => {
                 page.blocks.push(Block::Text(format!("You already have {instead}, which is good.")));
@@ -138,14 +182,14 @@ fn fill(page: &mut Page, header: &Header, look: &Look, status: Option<&Status>) 
     match look.situation {
         Situation::Older(have) => {
             let bad = status.and_then(|status| match &status.advice {
-                Advice::Withdrawn { reason, .. } => Some(reason),
+                Advice::Blocked { reason, .. } => Some(reason),
                 _ => None,
             });
             let back = button(format!("Go back to {version}"), Action::Install(OLDER));
             let keep = button(format!("Keep {have}"), Action::Close);
             let settings = format!("Its settings may not work in {version}.");
             if let Some(reason) = bad {
-                page.blocks.push(note(format!("Your version, {have}, was withdrawn"), sentence(reason)));
+                page.blocks.push(note(format!("Your version, {have}, is blocked"), sentence(reason)));
                 page.blocks.push(Block::Text(settings));
                 page.buttons = vec![keep, back];
             } else {
@@ -200,10 +244,8 @@ fn fill(page: &mut Page, header: &Header, look: &Look, status: Option<&Status>) 
         page.buttons = vec![other, get];
     }
     if let Advice::Unchecked(_) = look.catalog {
-        let text = "VlyGet couldn't check whether this version is outdated or was withdrawn.";
-        // Above the lists, which can be long.
-        let heading = page.blocks.iter().position(|block| matches!(block, Block::Heading(_)));
-        page.blocks.insert(heading.unwrap_or(page.blocks.len()), Block::Soft(text.into()));
+        let text = "VlyGet couldn't check whether this version is outdated or blocked.";
+        page.insert_before_lists(Block::Soft(text.into()));
     }
 }
 
@@ -217,7 +259,7 @@ fn details(header: &Header, look: &Look) -> Vec<Block> {
     match look.situation {
         Situation::New => lines.push("Install it for your account only".into()),
         Situation::Update(have) | Situation::Older(have) => lines.push(format!("Keep {have}, so that you can go back")),
-        Situation::Same | Situation::Unknown => lines.push("Put every file back as it was signed".into()),
+        Situation::Same | Situation::Unknown => lines.push("Put every file back as it is in this package".into()),
     }
     if look.situation == Situation::New {
         if look.setup.shortcut.is_some() {
@@ -249,16 +291,16 @@ fn details(header: &Header, look: &Look) -> Vec<Block> {
 }
 
 /// While something happens. `step` changes as it goes on.
-pub fn working(header: &Header, signed_by: &str, step: &str) -> Page {
+pub fn working(header: &Header, origin: &Origin, step: &str) -> Page {
     Page {
         blocks: vec![Block::Text(step.into())],
         has_progress: true,
         buttons: vec![button("Cancel", Action::Cancel)],
-        ..start(header, signed_by, format!("Version {}", header.version))
+        ..start(header, origin, format!("Version {}", header.version))
     }
 }
 
-pub fn done(header: &Header, signed_by: &str, reopened: bool, warnings: &[String]) -> Page {
+pub fn done(header: &Header, origin: &Origin, reopened: bool, warnings: &[String]) -> Page {
     let text = match (reopened, header.shortcut) {
         (true, _) => "Installed, and running again.",
         (false, true) => "Installed. You'll find it in the Start menu.",
@@ -268,19 +310,19 @@ pub fn done(header: &Header, signed_by: &str, reopened: bool, warnings: &[String
     blocks.extend(warnings.iter().map(|warning| Block::Soft(warning.clone())));
     let close = button("Close", Action::Close);
     let buttons = if reopened { vec![close] } else { vec![close, button("Open", Action::Open)] };
-    Page { blocks, buttons, ..start(header, signed_by, format!("Version {}", header.version)) }
+    Page { blocks, buttons, ..start(header, origin, format!("Version {}", header.version)) }
 }
 
-/// For a package that's signed, but has a damaged file in it.
+/// For a package that has a damaged file in it.
 pub fn damaged(file: &str) -> Page {
-    refused(file, &Error::untrusted("A file in this package is damaged."))
+    refused(file, &Error::damaged("A file in this package is damaged."))
 }
 
-/// For a file that isn't trusted or is damaged. Nothing that the file says about itself is shown.
+/// For a file that's damaged or isn't a package. Nothing that the file says about itself is shown.
 pub fn refused(file: &str, error: &Error) -> Page {
-    let is_untrusted = error.kind == Kind::Untrusted;
+    let is_damaged = error.kind == Kind::Damaged;
     Page {
-        title: if is_untrusted { "This file can't be installed" } else { "This file can't be opened" }.into(),
+        title: if is_damaged { "This file can't be installed" } else { "This file can't be opened" }.into(),
         subtitle: file.into(),
         is_bad: true,
         blocks: vec![
@@ -294,7 +336,7 @@ pub fn refused(file: &str, error: &Error) -> Page {
 }
 
 /// Something went wrong with a good package.
-pub fn failed(header: &Header, signed_by: &str, error: &Error) -> Page {
+pub fn failed(header: &Header, origin: &Origin, error: &Error) -> Page {
     let changed = error.changed.clone().unwrap_or("Nothing was changed.".into());
     // Those are about options in the terminal.
     let next = match error.kind {
@@ -307,7 +349,7 @@ pub fn failed(header: &Header, signed_by: &str, error: &Error) -> Page {
     Page {
         blocks,
         buttons: vec![button("Close", Action::Close), button("Try again", Action::Again)],
-        ..start(header, signed_by, format!("Version {}", header.version))
+        ..start(header, origin, format!("Version {}", header.version))
     }
 }
 
@@ -321,10 +363,10 @@ fn size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vlyget_core::catalog::Listed;
-    use vlyget_core::testkit::{self, CATALOG_KEY, Folder, details, listed, package, prepare, sign_catalog};
+    use vlyget_core::Silent;
+    use vlyget_core::github::Release;
+    use vlyget_core::testkit::{self, Folder, details, listed, package, prepare};
     use vlyget_core::windows::registry::{self, Value};
-    use vlyget_core::{Package, Silent};
 
     const V1: Version = Version(1, 0, 0);
     const V2: Version = Version(2, 0, 0);
@@ -353,16 +395,28 @@ mod tests {
         fn install(&self, version: Version) {
             self.vlyget.install(&self.package(version), PLAIN, &mut Silent).unwrap();
         }
-        /// Saves a catalog with these versions, of which some can be withdrawn.
+        /// Saves a catalog and releases with these versions, of which some can be blocked.
         fn catalog(&self, versions: &[(Version, Option<&str>)]) {
-            let list: Vec<_> =
-                versions.iter().map(|(v, why)| (*v, "https://example.com/a.vly", &b"x"[..], *why)).collect();
-            let apps: Vec<Listed> = vec![listed("app", &list)];
-            let bytes = sign_catalog(&testkit::catalog(1, 30, apps), &CATALOG_KEY);
-            std::fs::write(self.vlyget.places.catalog(), bytes).unwrap();
+            let mut app = listed("app");
+            let blocked = versions.iter().filter_map(|(version, why)| Some((*version, why.as_ref()?.to_string())));
+            app.blocked_versions = blocked.collect();
+            std::fs::write(self.vlyget.places.catalog(), testkit::catalog(&[app])).unwrap();
+            let mut releases: Vec<_> = versions
+                .iter()
+                .map(|(version, _)| Release {
+                    version: *version,
+                    url: "https://example.com/a.vly".into(),
+                    size: 1,
+                    sha256: None,
+                    released: "2027-01-01".parse().unwrap(),
+                })
+                .collect();
+            releases.sort_by_key(|release| std::cmp::Reverse(release.version));
+            let seen = std::collections::BTreeMap::from([("https://github.com/tests/app", releases)]);
+            std::fs::write(self.vlyget.places.releases(), serde_json::to_vec(&seen).unwrap()).unwrap();
         }
         fn page(&self, version: Version) -> Page {
-            for_package(&self.vlyget, &self.package(version).header, "TEST")
+            for_package(&self.vlyget, &self.package(version))
         }
         /// The labels of the buttons, and what the main one does.
         fn buttons(&self, version: Version) -> (Vec<String>, Action) {
@@ -402,15 +456,15 @@ mod tests {
     }
 
     #[test]
-    fn withdrawn_versions() {
-        let pc = Pc::new("withdrawn");
+    fn blocked_versions() {
+        let pc = Pc::new("blocked");
         pc.catalog(&[(V1, None), (V2, Some("It's broken")), (V3, Some("Too"))]);
         assert_eq!(pc.buttons(V2), (labels(&["Close", "Get 1.0.0"]), Action::Get(V1)));
         assert!(says(&pc.page(V2), "It's broken"));
         pc.catalog(&[(V2, Some("It's broken"))]);
         assert_eq!(pc.buttons(V2), (labels(&["Close"]), Action::Close));
 
-        // Someone who has a withdrawn version shouldn't be told to keep it.
+        // Someone who has a blocked version shouldn't be told to keep it.
         std::fs::remove_file(pc.vlyget.places.catalog()).unwrap();
         pc.install(V2);
         pc.catalog(&[(V1, None), (V2, Some("It's broken"))]);
@@ -433,9 +487,25 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_isnt_trusted_says_nothing_about_itself() {
-        let page = refused("a.vly", &Error::untrusted("The signature is wrong."));
-        assert!(page.is_bad && page.signed_by.is_none() && says(&page, "Nothing on your PC was changed"));
+    fn a_damaged_file_says_nothing_about_itself() {
+        let page = refused("a.vly", &Error::damaged("It is damaged."));
+        assert!(page.is_bad && page.origin.is_none() && says(&page, "Nothing on your PC was changed"));
+        assert_eq!(page.buttons, [button("Close", Action::Close)]);
+    }
+
+    #[test]
+    fn it_says_where_an_app_is_from() {
+        let pc = Pc::new("origin");
+        pc.catalog(&[(V1, None)]);
+        let page = pc.page(V1);
+        assert!(says(&page, "can't tell who made this file") && !page.origin.unwrap().is_approved);
+        let mut package = pc.package(V1);
+        package.source = Some(testkit::repo("app"));
+        let page = for_package(&pc.vlyget, &package);
+        assert!(!says(&page, "trust") && page.origin.unwrap().is_approved);
+        package.source = Some(testkit::repo("other"));
+        let page = for_package(&pc.vlyget, &package);
+        assert!(!page.origin.as_ref().unwrap().is_approved && says(&page, "ID of another app"), "{page:?}");
         assert_eq!(page.buttons, [button("Close", Action::Close)]);
     }
 
@@ -443,7 +513,7 @@ mod tests {
     fn problems_dont_mention_the_terminal() {
         let pc = Pc::new("problems");
         let error = Error::new(Kind::AppRunning, "It's still running.", "Close it, or use --force.");
-        let page = failed(&pc.package(V1).header, "TEST", &error);
+        let page = failed(&pc.package(V1).header, &Origin::of(&pc.vlyget, &pc.package(V1)), &error);
         assert!(!says(&page, "--") && says(&page, "Close Dummy app yourself"));
     }
 }

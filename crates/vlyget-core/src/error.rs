@@ -10,12 +10,12 @@ pub enum Kind {
     Failed,
     Usage,
     NotFound,
-    Untrusted,
+    Damaged,
     NeedsAnswer,
     Network,
     Busy,
     AppRunning,
-    Withdrawn,
+    Blocked,
     Conflict,
     Problems,
     Cancelled,
@@ -27,12 +27,12 @@ impl Kind {
             Kind::Failed => 1,
             Kind::Usage => 2,
             Kind::NotFound => 3,
-            Kind::Untrusted => 4,
+            Kind::Damaged => 4,
             Kind::NeedsAnswer => 5,
             Kind::Network => 6,
             Kind::Busy => 7,
             Kind::AppRunning => 8,
-            Kind::Withdrawn => 9,
+            Kind::Blocked => 9,
             Kind::Conflict => 10,
             Kind::Problems => 11,
             Kind::Cancelled => 12,
@@ -45,12 +45,12 @@ impl Kind {
             Kind::Failed => "failed",
             Kind::Usage => "usage",
             Kind::NotFound => "not-found",
-            Kind::Untrusted => "untrusted",
+            Kind::Damaged => "damaged",
             Kind::NeedsAnswer => "needs-answer",
             Kind::Network => "network",
             Kind::Busy => "busy",
             Kind::AppRunning => "app-running",
-            Kind::Withdrawn => "withdrawn",
+            Kind::Blocked => "blocked",
             Kind::Conflict => "conflict",
             Kind::Problems => "problems",
             Kind::Cancelled => "cancelled",
@@ -77,8 +77,8 @@ impl Error {
     }
 
     /// For a package or catalog that can't be used.
-    pub fn untrusted(what: impl Into<String>) -> Self {
-        Self::new(Kind::Untrusted, what, "Don't use this file. Get it again from where vlyth publishes it.")
+    pub fn damaged(what: impl Into<String>) -> Self {
+        Self::new(Kind::Damaged, what, "Don't use this file. Get it again from where you got it.")
     }
 
     pub fn with_changed(mut self, changed: impl Into<String>) -> Self {

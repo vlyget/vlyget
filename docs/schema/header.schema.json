@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "The signed header of a .vly package",
+  "title": "The header of a .vly package",
   "type": "object",
   "additionalProperties": false,
   "required": [

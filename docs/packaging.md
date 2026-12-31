@@ -1,7 +1,7 @@
 # Packaging an app
 
 An app needs one file, `vlyget.json`, in its repository. `vlyget-publish pack` turns that and the built app into
-a signed `.vly`. This is for vlyth's own apps: VlyGet doesn't accept packages from anyone else.
+a `.vly`. Attach that to a release on GitHub, and everyone can install the app by the address of the repository.
 
 ## The smallest one
 
@@ -21,7 +21,7 @@ a signed `.vly`. This is for vlyth's own apps: VlyGet doesn't accept packages fr
 ```
 
 ```powershell
-vlyget-publish pack target\release --manifest vlyget.json --version 0.6.0 --key "$HOME\Keys\package-2027.vlykey"
+vlyget-publish pack target\release --manifest vlyget.json --version 0.6.0
 ```
 
 `files` and `run` are in the folder that you pack, here `target\release`. Pictures are next to `vlyget.json`.
@@ -35,7 +35,7 @@ editor's settings. A `$schema` line in the file itself doesn't work, because unk
 | Field | What it's for |
 |---|---|
 | `schema` | Always `1` |
-| `id` | What people type. Up to 40 lowercase letters, digits and hyphens. **It can never change** |
+| `id` | What people type if the app is in the catalog, and its name in VlyGet once it's installed. Up to 40 lowercase letters, digits and hyphens. **It can never change** |
 | `name` | What people see, also in the Start menu |
 | `version` | Three numbers. Leave it out if you always use `--version` |
 | `description` | One sentence, up to 300 characters |
@@ -81,7 +81,7 @@ watchdog or a timer was running, it doesn't.
 ## Apps that update themselves
 
 `"updates": "self"` lets the app replace its own `.exe` in the folder it was started from. VlyGet then looks at the
-version that's really there, never goes back by accident, and keeps the signed package for `rollback`. A pin doesn't
+version that's really there, never goes back by accident, and keeps the package for `rollback`. A pin doesn't
 stop the app's own updater. [How it works, and its limits](self-updating-apps.md)
 
 ## Trying it

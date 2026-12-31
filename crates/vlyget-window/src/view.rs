@@ -183,7 +183,7 @@ pub fn run(vlyget: VlyGet, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Shows a package that's signed.
+/// Shows a good package.
 fn take(window: HWND, subject: Subject) {
     let header = &subject.package().header;
     let (icon, banner) = (subject.picture(&header.look.icon), subject.picture(&header.look.banner));
@@ -204,7 +204,7 @@ fn take(window: HWND, subject: Subject) {
 fn package_page() -> Option<Page> {
     app(|app| {
         let package = app.subject.as_ref()?.package();
-        Some(page::for_package(&app.vlyget, &package.header, &package.signed_by))
+        Some(page::for_package(&app.vlyget, package))
     })?
 }
 
@@ -217,7 +217,7 @@ fn look_again(window: HWND) {
 
 fn refuse(window: HWND, page: impl FnOnce(&str) -> Page) {
     let page = app(|app| {
-        // Nothing from it can be trusted now, so nothing of it stays on the screen.
+        // It's damaged, so nothing of it stays on the screen.
         app.subject = None;
         app.icon = None;
         app.banner = None;
@@ -263,7 +263,7 @@ fn act(window: HWND, action: Action) {
     let working = |step: &str| {
         app(|app| {
             let package = app.subject.as_ref()?.package();
-            Some(page::working(&package.header, &package.signed_by, step))
+            Some(page::working(&package.header, &page::Origin::of(&app.vlyget, package), step))
         })?
     };
     let give = |job: Job| {
@@ -286,7 +286,7 @@ fn act(window: HWND, action: Action) {
         Action::Get(version) => {
             if let Some(page) = working(&format!("Getting version {version}")) {
                 show(window, page, Mode::Working);
-                give(Job::Get(version));
+                give(Job::Get);
             }
         }
         Action::Settings => unsafe {
@@ -332,7 +332,7 @@ fn close(window: HWND) {
 fn fail(window: HWND, error: &Error) {
     let page = app(|app| {
         let package = app.subject.as_ref()?.package();
-        Some(page::failed(&package.header, &package.signed_by, error))
+        Some(page::failed(&package.header, &page::Origin::of(&app.vlyget, package), error))
     });
     if let Some(page) = page.flatten() {
         show(window, page, Mode::Over);
@@ -353,7 +353,12 @@ fn hear(window: HWND, news: News) {
             app(|app| app.is_closing = false); // too late, and worth knowing
             let page = app(|app| {
                 let package = app.subject.as_ref()?.package();
-                Some(page::done(&package.header, &package.signed_by, installed.reopened, &warnings))
+                Some(page::done(
+                    &package.header,
+                    &page::Origin::of(&app.vlyget, package),
+                    installed.reopened,
+                    &warnings,
+                ))
             });
             if let Some(page) = page.flatten() {
                 show(window, page, Mode::Over);
@@ -696,8 +701,9 @@ fn fill(layout: &mut Layout, page: &Page, icon: Option<&[u8]>, banner: Option<&[
     layout.y = top;
     layout.add(&page.title, Font::Title, x, width, theme.text, theme.page)?;
     layout.add(&page.subtitle, Font::Small, x, width, theme.soft, theme.page)?;
-    if let Some(owner) = &page.signed_by {
-        layout.add(&format!("✓ Signed by {owner}"), Font::SmallStrong, x, width, theme.good, theme.page)?;
+    if let Some(origin) = &page.origin {
+        let color = if origin.is_approved { theme.good } else { theme.soft };
+        layout.add(&origin.text, Font::SmallStrong, x, width, color, theme.page)?;
     }
     layout.y = layout.y.max(top + icon_size);
 

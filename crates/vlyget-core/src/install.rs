@@ -9,7 +9,7 @@ use crate::events::Observer;
 use crate::header::{Header, minimum_build};
 use crate::names::fold;
 use crate::package::{Package, hash_file};
-use crate::places::OWN_ID;
+use crate::places::{OWN_ID, own_repo};
 use crate::record::{App, Kept, Lock, Record, not_installed};
 use crate::setup::{self, windows_path};
 use crate::time::Time;
@@ -67,6 +67,8 @@ pub struct Look {
     pub is_damaged: bool,
     pub outside: Option<Outside>,
     pub catalog: Advice,
+    /// Why this can't be the app that its ID says, and what to do.
+    pub stranger: Option<(String, String)>,
     pub setup: setup::Plan,
 }
 
@@ -90,11 +92,12 @@ pub struct Removed {
 
 impl VlyGet {
     /// Without changing anything.
-    pub fn look(&self, header: &Header) -> Result<Look> {
-        self.look_with(&Record::read(&self.places)?, header)
+    pub fn look(&self, package: &Package) -> Result<Look> {
+        self.look_with(&Record::read(&self.places)?, package)
     }
 
-    fn look_with(&self, record: &Record, header: &Header) -> Result<Look> {
+    fn look_with(&self, record: &Record, package: &Package) -> Result<Look> {
+        let header = &package.header;
         let status = record.apps.get(&header.id).map(|app| self.status_of(&header.id, app.clone()));
         let situation = match &status {
             None => Situation::New,
@@ -109,10 +112,35 @@ impl VlyGet {
             is_running: status.as_ref().is_some_and(|status| status.is_running),
             is_damaged: status.as_ref().is_some_and(Status::is_damaged),
             outside: if situation == Situation::New { self.outside(header) } else { None },
-            catalog: self.advice(&header.id, header.version),
+            catalog: self.advice(&header.id, package.source.as_ref(), header.version),
+            stranger: self.stranger(package, status.as_ref()),
             setup: setup::plan(&self.places, record, header)?,
             situation,
         })
+    }
+
+    /// Anyone can give an app any ID. So one from another repository can't take the place of an app that's
+    /// installed or in the catalog.
+    fn stranger(&self, package: &Package, installed: Option<&Status>) -> Option<(String, String)> {
+        let (id, name, source) = (&package.header.id, &package.header.name, package.source.as_ref()?);
+        if let Some(from) = installed.and_then(|status| status.app.active.source.as_ref()) {
+            return (from != source).then(|| {
+                (
+                    format!("{name} is installed from {from}, and this one is from {source}."),
+                    format!("If you want this one instead, first run: vlyget uninstall {id}"),
+                )
+            });
+        }
+        let catalog = self.cached_catalog().ok().flatten();
+        let listed = catalog.as_ref().and_then(|catalog| catalog.app(id)).map(|app| app.repo.clone());
+        let owner = if id == OWN_ID { Some(own_repo()) } else { listed };
+        let owner = owner.filter(|owner| owner != source)?;
+        Some((
+            format!("This app from {source} calls itself {id:?}, and that's the ID of another app, from {owner}."),
+            format!(
+                "Don't install it unless you know why. Its developer has to choose another ID. The other one is: vlyget install {id}"
+            ),
+        ))
     }
 
     /// Looks for another copy in Windows' list of installed apps and where installers usually put them.
@@ -142,6 +170,9 @@ impl VlyGet {
 
     /// Whether this may be installed, given what the user agreed to.
     fn check(&self, look: &Look, header: &Header, options: Options) -> Result<()> {
+        if let Some((what, next)) = &look.stranger {
+            return Err(Error::new(Kind::Conflict, what, next));
+        }
         let name = &header.name;
         look.catalog.check(name, header.version)?;
         let conflict = |what: String, next: String| Err(Error::new(Kind::Conflict, what, next));
@@ -182,9 +213,9 @@ impl VlyGet {
     }
 
     /// Whether this would be allowed, with everything that would happen. For `--dry-run` and before asking.
-    pub fn preview(&self, header: &Header, options: Options) -> Result<Look> {
-        let look = self.look(header)?;
-        self.check(&look, header, options)?;
+    pub fn preview(&self, package: &Package, options: Options) -> Result<Look> {
+        let look = self.look(package)?;
+        self.check(&look, &package.header, options)?;
         Ok(look)
     }
 
@@ -193,7 +224,7 @@ impl VlyGet {
         transaction::recover(&self.places, observer)?;
         let mut record = Record::read(&self.places)?;
         let header = &package.header;
-        self.check(&self.look_with(&record, header)?, header, options)?;
+        self.check(&self.look_with(&record, package)?, header, options)?;
 
         let mut txn = Transaction::start(&self.places, observer)?;
         let free = system::free_space(&txn.work).unwrap_or(u64::MAX);
@@ -210,7 +241,7 @@ impl VlyGet {
         let running = self.close_app(&mut txn, &header.id, old.as_ref(), options.force)?;
         let result = (|| {
             // It may have updated itself just before it closed.
-            let look = self.look_with(&record, header)?;
+            let look = self.look_with(&record, package)?;
             self.check(&look, header, options)?;
             let status = old.map(|app| self.status_of(&header.id, app));
             txn.observer.step(format!("Installing {} {}", header.name, header.version));
@@ -268,7 +299,7 @@ impl VlyGet {
     pub fn rollback_target(&self, status: &Status) -> Result<Target> {
         let target = self.find_rollback_target(status)?;
         let version = target.kept.version;
-        self.advice(&status.id, version).check(&target.kept.header.name, version)?;
+        self.advice(&status.id, target.kept.source.as_ref(), version).check(&target.kept.header.name, version)?;
         Ok(target)
     }
 
@@ -391,12 +422,11 @@ impl VlyGet {
         if let Some(gone) = previous.filter(|gone| next.as_ref().is_none_or(|next| next.version != gone.version)) {
             self.discard(txn, id, &gone)?;
         }
-        let active = Kept {
-            version: target,
-            header: header.clone(),
-            signed_by: package.signed_by.clone(),
-            updated_itself: None,
-        };
+        // A file doesn't change where the updates of an app are.
+        let before = status.and_then(|status| status.app.active.source.clone());
+        let own = || (id == OWN_ID).then(own_repo);
+        let source = package.source.clone().or(before).or_else(own);
+        let active = Kept { version: target, header: header.clone(), source, updated_itself: None };
         self.record_app(txn, record, active, next, status.map(|status| &status.app))
     }
 
@@ -495,7 +525,7 @@ impl VlyGet {
         let is_last = self.others().is_ok_and(|others| others.is_empty());
         if is_last {
             let record = places.record();
-            for file in [places.catalog(), places.catalog_state(), record.with_extension("json.bak"), record] {
+            for file in [places.catalog(), places.releases(), record.with_extension("json.bak"), record] {
                 let _ = std::fs::remove_file(file);
             }
             let _ = std::fs::remove_dir_all(places.downloads());

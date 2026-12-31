@@ -24,7 +24,7 @@ param([Parameter(ValueFromRemainingArguments)] [string[]] $Apps)
         }
         Expand-Archive -LiteralPath $zip -DestinationPath $folder
 
-        # This VlyGet checks the signature of the package, and installs it like any other app. That also
+        # This VlyGet checks the package, and installs it like any other app. That also
         # adds it to the PATH and opens .vly files with it.
         try {
             & (Join-Path $folder 'vlyget.exe') install (Join-Path $folder 'vlyget.vly') --repair --yes --quiet

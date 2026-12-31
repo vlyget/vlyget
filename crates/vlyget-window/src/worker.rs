@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use vlyget_core::install::{Installed, Options};
 use vlyget_core::online::Download;
-use vlyget_core::{Error, Event, Kind, Observer, Package, Result, Version, VlyGet};
+use vlyget_core::{Error, Event, Kind, Observer, Package, Result, VlyGet};
 
 /// The package that the window is about. Only the worker reads its files.
 pub enum Subject {
@@ -32,7 +32,8 @@ pub enum Job {
     /// Whether every file in the package is good. The window is already open by then.
     Check,
     Install(Options),
-    Get(Version),
+    /// The newest version.
+    Get,
 }
 
 pub enum News {
@@ -103,11 +104,11 @@ impl Worker {
                     }
                     Job::Install(options) => tell(match vlyget.install(package, options, &mut watch) {
                         Ok(installed) => News::Installed(installed, watch.warnings),
-                        Err(error) if error.kind == Kind::Untrusted => News::Damaged,
+                        Err(error) if error.kind == Kind::Damaged => News::Damaged,
                         Err(error) => News::Failed(error),
                     }),
-                    Job::Get(version) => {
-                        let got = get(&vlyget, &package.header.id, version, &mut watch);
+                    Job::Get => {
+                        let got = get(&vlyget, package, &mut watch);
                         tell(
                             got.map_or_else(News::Failed, |download| News::Got(Box::new(Subject::Download(download)))),
                         );
@@ -129,13 +130,17 @@ impl Worker {
     }
 }
 
-/// The version that was offered, or a newer one if the catalog has that by now.
-fn get(vlyget: &VlyGet, id: &str, version: Version, observer: &mut dyn Observer) -> Result<Download> {
-    let catalog = vlyget.recent_catalog(observer)?;
-    let gone = || Error::new(Kind::NotFound, format!("The catalog no longer has {id} {version}."), "Try again later.");
-    let app = catalog.app(id).ok_or_else(gone)?;
-    let release = app.latest.and_then(|latest| app.release(latest)).ok_or_else(gone)?;
-    let download = vlyget.download(app, release, observer)?;
+/// The newest version by now, which can be newer than the one that was offered.
+fn get(vlyget: &VlyGet, package: &Package, observer: &mut dyn Observer) -> Result<Download> {
+    let header = &package.header;
+    let recorded = vlyget.status(&header.id).ok().and_then(|status| status.app.active.source);
+    let repo = vlyget.source(&header.id, package.source.as_ref().or(recorded.as_ref())).ok_or_else(|| {
+        let what = format!("VlyGet doesn't know where other versions of {} are.", header.name);
+        Error::new(Kind::NotFound, what, "Look on its homepage.")
+    })?;
+    vlyget.catalog_if_possible(observer)?;
+    let releases = vlyget.releases(&repo, observer)?;
+    let download = vlyget.download(&repo, vlyget.choose(&repo, &releases, None)?, observer)?;
     // It's only shown if it can be installed.
     download.package.check_while(&mut || observer.carry_on())?;
     Ok(download)
