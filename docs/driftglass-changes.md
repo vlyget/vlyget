@@ -1,71 +1,39 @@
-# Changes that Driftglass needs
+# Driftglass and VlyGet
 
-Nothing in the Driftglass repository was changed. Without these, it already installs, updates, updates
-itself and rolls back with VlyGet. Checked with 0.6.0 (`0d23e99`).
+Driftglass 0.6.0 already installs, updates, updates itself and rolls back with VlyGet. The versions after it also
+have what's below.
 
-## Needed for a release
+## What Driftglass has for VlyGet
 
-1. **Add `vlyget.json`.** `vlyget-publish pack` needs it:
+1. **`vlyget.json`**, in [its repository](https://github.com/driftglass-tb/driftglass/blob/main/vlyget.json).
+   Don't pack 0.6.0 or older with it. They don't know `--before-uninstall`, and would open the docks instead.
 
-   ```json
-   {
-     "schema": 1,
-     "id": "driftglass",
-     "name": "Driftglass",
-     "version": "0.6.0",
-     "description": "Docks, Start menu and quick settings for Windows 11",
-     "license": "MIT",
-     "homepage": "https://github.com/driftglass-tb/driftglass",
-     "files": ["driftglass.exe"],
-     "run": "driftglass.exe",
-     "arch": "x64",
-     "minWindows": "11",
-     "shortcut": true,
-     "updates": "self",
-     "beforeUninstall": ["--restore"],
-     "helperArgs": ["--watchdog", "--panel", "--timer"],
-     "dataFolders": ["%APPDATA%\\Driftglass", "%LOCALAPPDATA%\\Driftglass"],
-     "changes": [
-       "Hides the Windows taskbar while running",
-       "Uses a global keyboard hook",
-       "Can start at login if you turn it on"
-     ],
-     "look": { "icon": "assets/icon.png", "accent": "#8450a0", "banner": null },
-     "setup": { "commands": {} }
-   }
-   ```
+2. **`--before-uninstall`**, for `beforeUninstall`. It gives the Windows taskbar back, like `--restore`, and turns off
+   "Start at login" if that starts the copy that's being removed. `--restore` itself doesn't, because it's also
+   the rescue for a hidden taskbar.
 
-   `helperArgs` and `dataFolders` weren't in your example. [Decisions](decisions.md) says why they're there.
+3. **The right version in Windows' settings** after it updates itself, also in VlyGet's entry. The old version writes it, so
+   an update from 0.6.0 doesn't do this yet.
 
-2. **Attach the `.vly` to each release**, next to the `.exe`. The release workflow can't make it, because
-   signing happens on your PC. `src/update.rs` ignores files it doesn't know, so older versions keep working.
+## For each release
 
-   Pack the `driftglass.exe` that the workflow attached, and not one that you built yourself. Then the website can
-   link to it with `vlyget-publish add … --exe …`, which needs the two to be the same file.
+Attach the `.vly` next to the `.exe`. The release workflow can't make it, because signing happens on your PC.
+`src/update.rs` ignores files it doesn't know, so older versions keep working.
 
-## Should be fixed
-
-3. **Turn off "Start at login" before being removed.** The current uninstaller removes that `Run` entry if it
-   leads to the installed copy. VlyGet doesn't, because it didn't make the entry. It only warns that it's
-   left over. Driftglass could remove its own entry in a new mode, for example `--before-uninstall`, which
-   also does what `--restore` does. `beforeUninstall` would then use that. `--restore` itself shouldn't do it,
-   because it's also the rescue for a hidden taskbar.
-
-4. **Update the version in VlyGet's entry too.** After updating itself, `register` in `src/update.rs` only
-   changes `Uninstall\Driftglass`. VlyGet's entry is `Uninstall\VlyGet.driftglass`, with an
-   `InstallLocation` that ends in `\driftglass\current`. If `register` also looked there, Windows'
-   settings would show the right version straight away.
+Pack the `driftglass.exe` that the workflow attached, and not one that you built yourself. Then the website can
+link to it with `vlyget-publish add … --exe …`, which needs the two to be the same file. `vlyget.json` has no version,
+so add `--version` with the one of the release.
 
 ## Good to know
 
-5. **Moving from the current installer.** VlyGet notices the copy in `%LOCALAPPDATA%\Programs\Driftglass` and
+1. **Moving from the current installer.** VlyGet notices the copy in `%LOCALAPPDATA%\Programs\Driftglass` and
    asks people to remove it first. Settings stay, because they're in other folders. "Start at login" has to
    be turned on again, since that uninstaller removes it.
 
-6. **"Get updates" and "Restore Windows Taskbar"** are shortcuts that the current installer adds. VlyGet
+2. **"Get updates" and "Restore Windows Taskbar"** are shortcuts that the current installer adds. VlyGet
    only adds the one for the app. If the second is missed, a rescue in Driftglass' own menu or
    the command `driftglass --restore` could replace it. For the command, add `"driftglass": "driftglass.exe"`
    to `setup.commands`.
 
-7. **Closing.** VlyGet sends `WM_CLOSE` to Driftglass' windows, as its own updater does, and waits for the
+3. **Closing.** VlyGet sends `WM_CLOSE` to Driftglass' windows, as its own updater does, and waits for the
    watchdog and timers too. An open timer is closed, and isn't opened again after an update.

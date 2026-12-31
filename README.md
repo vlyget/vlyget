@@ -87,7 +87,7 @@ For the developer:
   [`vlyget.json`](docs/schema/vlyget.schema.json), [the header](docs/schema/header.schema.json) and
   [the catalog](docs/schema/catalog.schema.json)
 - [Decisions](docs/decisions.md)
-- [Changes that Driftglass needs](docs/driftglass-changes.md)
+- [Driftglass and VlyGet](docs/driftglass-changes.md)
 
 ## Development
 
