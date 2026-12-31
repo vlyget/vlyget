@@ -137,6 +137,6 @@ fn get(vlyget: &VlyGet, id: &str, version: Version, observer: &mut dyn Observer)
     let release = app.latest.and_then(|latest| app.release(latest)).ok_or_else(gone)?;
     let download = vlyget.download(app, release, observer)?;
     // It's only shown if it can be installed.
-    download.package.check()?;
+    download.package.check_while(&mut || observer.carry_on())?;
     Ok(download)
 }
