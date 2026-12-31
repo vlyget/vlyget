@@ -15,6 +15,8 @@ pub const IS_FOR_TESTS: bool = cfg!(feature = "test-hooks");
 /// VlyGet is a package too.
 pub const OWN_ID: &str = "vlyget";
 pub const LAUNCHER: &str = "vlyget-launcher.exe";
+/// What opens a `.vly`.
+pub const WINDOW: &str = "vlyget-window.exe";
 
 #[derive(Debug, Clone)]
 pub struct Places {
@@ -132,6 +134,10 @@ impl Places {
     }
     pub fn environment_key(&self) -> String {
         self.key("Environment")
+    }
+    /// File types, for this user only.
+    pub fn classes_key(&self, path: &str) -> String {
+        self.key(&format!("Software\\Classes\\{path}"))
     }
     pub fn run_key(&self) -> String {
         self.key("Software\\Microsoft\\Windows\\CurrentVersion\\Run")

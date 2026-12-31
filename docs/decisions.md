@@ -63,6 +63,32 @@ Small ones that were made while building. The newest are at the end.
   yet, because the list is short.
 - **Downloads use WinHTTP**, with code from Driftglass. It knows the PC's proxy and certificates, and needs no extra crate.
 
+## The install window
+
+- **Plain Win32 with Windows' own text and buttons**, chosen by the maintainer. It needs no new crate, and screen
+  readers and the keyboard work without extra code. Only the colours are drawn by VlyGet.
+- **It's a dialog**, because screen readers read all of the text of one when it opens. Later pages are announced.
+- **The files in the package are checked after the window is there.** The signature and the header are checked
+  before. If a file turns out to be damaged, the window changes to "can't be installed".
+- **"Get" downloads the newer version and shows it**, instead of installing it right away. What it changes can be
+  different from the file that was opened, and nothing is installed that wasn't shown first.
+- **If the newer version is the one that's installed**, there's nothing to get, so the button is "Open".
+- **Someone who has a withdrawn version** and opens an older good one gets "Go back" as the main button, not "Keep".
+- **An app that VlyGet didn't install**: the main button opens Windows' installed apps, to remove it there. Installing
+  a second copy is the other button. When someone comes back to the window, it looks again.
+- **It never ends an app by force.** That's only in the terminal, with `--force`.
+- **While something happens, no button has the focus**, so a second Enter doesn't cancel it.
+- **The accent colour** is made lighter or darker until the button stands out (contrast of 3) and its text can be read
+  (4.5). In a contrast theme, only the theme's colours are used.
+- **A banner** is as wide as the window, and at most 140 pixels high. A taller one is cut at the top and bottom.
+
+## Opening `.vly` files
+
+- **It comes with VlyGet's own package**, so installing, updating and removing it is one transaction like
+  everything else, and `vlyget uninstall vlyget` takes it away again.
+- **If another program is already the usual one for `.vly`, that stays.** VlyGet is then only in "Open with". What someone
+  chose in Windows itself is stored in another place, which VlyGet never touches.
+
 ## Building
 
 - **Tests run in a build that refuses to work outside a test folder** (`test-hooks`), so running one by mistake

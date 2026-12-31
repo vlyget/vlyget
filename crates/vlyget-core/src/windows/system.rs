@@ -83,6 +83,12 @@ pub fn environment_changed() {
     }
 }
 
+/// Tells Explorer that file types changed, so that it shows the right icons.
+pub fn file_types_changed() {
+    use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+}
+
 /// Whether Windows opened a console only for this program. It closes as soon as the program ends.
 pub fn owns_console() -> bool {
     use windows::Win32::System::Console::GetConsoleProcessList;

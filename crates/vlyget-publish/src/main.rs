@@ -198,7 +198,7 @@ fn pack(args: &Args) -> Result<()> {
     println!("  Size    {} bytes", bytes.len());
     println!("  SHA-256 {}", vlyget_core::package::hash(&bytes[..]).unwrap_or_default());
     let trust = Trust::built_in();
-    if trust.keys().contains(&key.public) {
+    if trust.has(&key.public) {
         Package::open(&out, &trust)?.check()?;
         println!("  VlyGet accepts it");
         println!("\nTo publish it:");

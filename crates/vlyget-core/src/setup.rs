@@ -1,6 +1,7 @@
 //! What an app gets outside its own folder: a shortcut, terminal commands and an entry in Windows'
 //! list of installed apps. It's planned first, so that it can be shown, and then done.
 
+use crate::association;
 use crate::error::{Doing, Error, Kind, Result};
 use crate::header::Header;
 use crate::names::fold;
@@ -101,6 +102,9 @@ impl Plan {
         if self.adds_to_path {
             lines.push(format!("Add {} to your PATH", places.commands().display()));
         }
+        if association::belongs_to(header) {
+            lines.push("Open .vly files with VlyGet, unless you chose something else".into());
+        }
         lines.push("List it in Windows' installed apps".into());
         lines
     }
@@ -159,6 +163,9 @@ impl Plan {
         if !registry::exists(&places.uninstall_key(&header.id)) || is_our_entry(places, &header.id) {
             list_in_windows(places, txn, kept)?;
         }
+        if association::belongs_to(header) {
+            association::register(places, txn)?;
+        }
         Ok(applied)
     }
 }
@@ -170,6 +177,9 @@ pub fn remove(places: &Places, txn: &mut Transaction, record: &mut Record, id: &
     }
     for (name, command) in &applied.commands {
         remove_command(places, txn, name, command)?;
+    }
+    if record.apps.get(id).is_some_and(|app| association::belongs_to(&app.active.header)) {
+        association::unregister(places, txn)?;
     }
     let is_last = !record.apps.iter().any(|(other, app)| other != id && !app.setup.commands.is_empty());
     if is_last && record.added_to_path {

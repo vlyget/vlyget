@@ -76,6 +76,11 @@ impl Trust {
         self.0.iter().find(|key| key.purpose == purpose && key_id(&key.public) == id)
     }
 
+    /// The owner's name doesn't matter for this.
+    pub fn has(&self, key: &TrustedKey) -> bool {
+        self.0.iter().any(|other| other.purpose == key.purpose && other.public == key.public)
+    }
+
     pub fn keys(&self) -> &[TrustedKey] {
         &self.0
     }

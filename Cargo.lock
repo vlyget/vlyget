@@ -805,6 +805,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vlyget-window"
+version = "0.1.0"
+dependencies = [
+ "vlyget-core",
+ "windows",
+ "winresource",
+]
+
+[[package]]
 name = "windows"
 version = "0.62.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

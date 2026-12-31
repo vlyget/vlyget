@@ -134,6 +134,14 @@ impl Pc {
                 all.insert(format!("{key}\\{name}"), format!("{value:?}"));
             }
         }
+        let mut keys = vec![self.vlyget.places.classes_key("").trim_end_matches('\\').to_string()];
+        while let Some(key) = keys.pop() {
+            let Some(values) = registry::values(&key).unwrap() else { continue };
+            all.insert(key.clone(), String::new());
+            all.extend(values.into_iter().map(|(name, value)| (format!("{key}\\{name}"), format!("{value:?}"))));
+            let inside = registry::subkeys(registry::Hive::User, &key).unwrap();
+            keys.extend(inside.into_iter().map(|name| format!("{key}\\{name}")));
+        }
         all
     }
 }
@@ -362,6 +370,18 @@ fn an_app_that_doesnt_close() {
     let error = pc.vlyget.install(&two, PLAIN, &mut Silent).unwrap_err();
     assert!(error.kind == Kind::AppRunning && error.next.contains("--force"), "{error}");
     assert_eq!((pc.active(), pc.running().len()), ("1.0.0".into(), 2));
+    // Cancelling doesn't have to wait for it.
+    let start = Instant::now();
+    let steps = {
+        let mut watch = Watch::default();
+        pc.vlyget.install(&two, PLAIN, &mut watch).unwrap_err();
+        watch.steps
+    };
+    let waited = start.elapsed();
+    let start = Instant::now();
+    let error =
+        pc.vlyget.install(&two, PLAIN, &mut Watch { stop_at: Some(steps / 4), ..Watch::default() }).unwrap_err();
+    assert!(error.kind == Kind::Cancelled && start.elapsed() < waited / 2, "{error}");
     pc.vlyget.install(&two, Options { force: true, ..PLAIN }, &mut Silent).unwrap();
     assert_eq!(pc.active(), "2.0.0");
 }
@@ -611,4 +631,58 @@ fn a_journal_that_cant_be_read_keeps_everything() {
         pc.vlyget.install(&two, PLAIN, &mut Silent).unwrap_err();
         assert!(only_copy.exists() && places.journal().exists());
     }
+}
+
+/// VlyGet's own package also opens `.vly` files.
+#[test]
+fn the_type_of_vly_files() {
+    let pc = Pc::new("file type");
+    let places = &pc.vlyget.places;
+    let own = |version: Version| {
+        let mut details = details("vlyget", version);
+        details["files"] = json!(["app.exe", "vlyget-window.exe"]);
+        let bytes = package(&details, &[("app.exe", b"MZ"), ("vlyget-window.exe", b"MZ")]);
+        let path = pc.folder.join(format!("vlyget {version}.vly"));
+        std::fs::write(&path, bytes).unwrap();
+        pc.vlyget.open(&path).unwrap()
+    };
+    let classes = places.classes_key("");
+    let read = |key: &str, name: &str| {
+        registry::read(&places.classes_key(key), name).unwrap().and_then(|value| value.as_text())
+    };
+    let install = |version| pc.vlyget.install(&own(version), PLAIN, &mut Silent).unwrap();
+    let uninstall = |watch: &mut Watch| pc.vlyget.uninstall("vlyget", false, PLAIN, watch).unwrap();
+    let window = places.current("vlyget").join("vlyget-window.exe").display().to_string();
+
+    // `Classes` itself always exists on a real PC.
+    registry::write(&places.classes_key("x"), "", &Value::text("")).unwrap();
+    registry::delete_key(&places.classes_key("x")).unwrap();
+    stops_everywhere(&pc, |watch| pc.vlyget.install(&own(V1), PLAIN, watch).map(|_| ()));
+    assert_eq!(read(".vly", "").unwrap(), "VlyGet.Package");
+    assert_eq!(read("VlyGet.Package", "").unwrap(), "VlyGet Package");
+    assert_eq!(read("VlyGet.Package\\shell\\open\\command", "").unwrap(), format!("\"{window}\" \"%1\""));
+    assert_eq!(read("VlyGet.Package\\DefaultIcon", "").unwrap(), format!("\"{window}\",-2"));
+    install(V2);
+    stops_everywhere(&pc, |watch| pc.vlyget.uninstall("vlyget", false, PLAIN, watch).map(|_| ()));
+    let left = registry::subkeys(registry::Hive::User, classes.trim_end_matches('\\')).unwrap();
+    assert!(left.is_empty(), "{left:?}");
+
+    // Another program was there first. It stays the usual one, and is still there afterwards.
+    registry::write(&places.classes_key(".vly"), "", &Value::text("Other.File")).unwrap();
+    registry::write(&places.classes_key(".vly\\OpenWithProgids"), "Other.File", &Value::text("")).unwrap();
+    install(V1);
+    assert_eq!(read(".vly", "").unwrap(), "Other.File");
+    assert!(read(".vly\\OpenWithProgids", "VlyGet.Package").is_some());
+    uninstall(&mut Watch::default());
+    assert!(read(".vly", "").unwrap() == "Other.File" && read(".vly\\OpenWithProgids", "Other.File").is_some());
+    assert!(read(".vly\\OpenWithProgids", "VlyGet.Package").is_none() && read("VlyGet.Package", "").is_none());
+
+    // Changed by something else since.
+    install(V1);
+    let command = places.classes_key("VlyGet.Package\\shell\\open\\command");
+    registry::write(&command, "", &Value::text("other.exe")).unwrap();
+    let mut watch = Watch::default();
+    uninstall(&mut watch);
+    assert!(watch.warnings.iter().any(|warning| warning.contains(".vly files")), "{:?}", watch.warnings);
+    assert_eq!(read("VlyGet.Package\\shell\\open\\command", "").unwrap(), "other.exe");
 }

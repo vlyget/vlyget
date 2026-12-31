@@ -99,8 +99,9 @@ fn arguments(process: &Handle) -> Option<String> {
     }
 }
 
-/// Asks all processes from `folder` to close, and waits. Gives back those that are still there.
-pub fn close(folder: &Path, time: Duration) -> Vec<Process> {
+/// Asks all processes from `folder` to close, and waits for as long as `carry_on` says so. Gives back those that
+/// are still there.
+pub fn close(folder: &Path, time: Duration, carry_on: &mut dyn FnMut() -> bool) -> Vec<Process> {
     let start = Instant::now();
     // Hidden windows are often internal, and closing one can confuse an app. So those only get asked
     // if closing what's visible wasn't enough.
@@ -108,7 +109,7 @@ pub fn close(folder: &Path, time: Duration) -> Vec<Process> {
     let mut asked = Vec::new();
     loop {
         let left = inside(folder);
-        if left.is_empty() || start.elapsed() >= time {
+        if left.is_empty() || start.elapsed() >= time || !carry_on() {
             return left;
         }
         for window in windows(&left, start.elapsed() >= patience) {
