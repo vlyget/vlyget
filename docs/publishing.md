@@ -24,7 +24,7 @@ does that once its variable `VLYGET_COMMIT` has the full ID of a commit here. It
 An app in the catalog can be installed by its name, and is in `vlyget search` and on the website.
 
 1. Add it to [`catalog.json`](../catalog.json) in a pull request. [What the fields mean](format.md#the-catalog)
-2. Check it with `vlyget-publish verify catalog.json`. The tests do the same.
+2. Check it with `vlyget-publish verify catalog.json`. The check on GitHub does the same.
 
 **Merging it is the approval.** Before that, look at who the developer is, what the app does, its `vlyget.json` and its
 newest release. `vlyget install <address> --dry-run` shows what it would do.

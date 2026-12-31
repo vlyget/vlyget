@@ -1,13 +1,9 @@
-# Builds and tests VlyGet. It publishes nothing.
-#
-# It only runs when someone starts it by hand. To run it for each pull request as well, add:
-#
-#   pull_request:
-#   push:
-#     branches: [master]
+# Builds and tests VlyGet for each pull request, also one that only adds an app to the catalog. It publishes nothing
+# and has no secrets. It can also be started by hand.
 name: Check
 
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:
