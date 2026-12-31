@@ -236,7 +236,8 @@ impl VlyGet {
             let _lock = Lock::take(&self.places, observer)?;
             self.fix_record(observer)?;
             transaction::recover(&self.places, observer)?;
-            if before.iter().any(|finding| finding.about == "path" && finding.can_fix)
+            // The record may only be complete since a moment ago.
+            if self.examine().iter().any(|finding| finding.about == "path" && finding.can_fix)
                 && let Err(error) =
                     self.change(observer, |_, txn, record| setup::repair_path(&self.places, txn, record))
             {

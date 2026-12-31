@@ -290,12 +290,12 @@ pub fn examine(places: &Places, kept: &Kept, applied: &Applied) -> Vec<(String, 
         found.push(("The shortcut".into(), state));
     }
     for (name, command) in &applied.commands {
-        let state = if command_files(places, name).iter().any(|file| !exists(file)) {
-            State::Missing
-        } else if is_our_command(places, name, command) {
-            State::Good
-        } else {
+        let state = if !is_our_command(places, name, command) {
             State::Theirs
+        } else if command_files(places, name).iter().any(|file| !exists(file)) {
+            State::Missing
+        } else {
+            State::Good
         };
         found.push((format!("The command \"{name}\""), state));
     }

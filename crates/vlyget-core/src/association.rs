@@ -58,18 +58,23 @@ pub fn register(places: &Places, txn: &mut Transaction) -> Result<()> {
 /// What opens these files now: for this user, or else for everyone. One for everyone would be hidden by ours, so
 /// that counts too.
 fn usual(places: &Places) -> Result<Option<String>> {
-    let mut found = registry::read(&places.classes_key(EXTENSION), "");
-    if places.is_real && !matches!(&found, Ok(Some(_))) {
-        found = registry::read_from(Hive::Machine, &format!("Software\\Classes\\{EXTENSION}"), "");
+    let what = || "read the type of .vly files".into();
+    if let Some(own) = registry::read(&places.classes_key(EXTENSION), "").doing(what)? {
+        // Even one that's empty or isn't text was put there by someone.
+        return Ok(Some(own.as_text().unwrap_or_default()));
     }
-    let found = found.doing(|| "read the type of .vly files".into())?;
-    Ok(found.and_then(|usual| usual.as_text()).filter(|usual| !usual.is_empty()))
+    if !places.is_real {
+        return Ok(None);
+    }
+    let everyone = registry::read_from(Hive::Machine, &format!("Software\\Classes\\{EXTENSION}"), "").doing(what)?;
+    Ok(everyone.and_then(|usual| usual.as_text()).filter(|usual| !usual.is_empty()))
 }
 
 /// For `doctor`.
 pub fn examine(places: &Places) -> State {
+    let others = places.classes_key(&format!("{EXTENSION}\\OpenWithProgids"));
     let mut is_complete = true;
-    for (key, values) in type_keys(places) {
+    for (key, values) in type_keys(places).into_iter().chain([(others, vec![(TYPE, Value::text(""))])]) {
         for (name, value) in values {
             match registry::read(&key, name) {
                 Ok(Some(found)) if found != value => return State::Theirs,
@@ -79,9 +84,10 @@ pub fn examine(places: &Places) -> State {
         }
     }
     match usual(places) {
-        Ok(Some(usual)) if usual != TYPE => State::Theirs,
-        Ok(Some(_)) if is_complete => State::Good,
-        _ => State::Missing,
+        _ if !is_complete => State::Missing,
+        Ok(Some(usual)) if usual == TYPE => State::Good,
+        Ok(None) => State::Missing,
+        _ => State::Theirs,
     }
 }
 

@@ -677,6 +677,28 @@ fn the_type_of_vly_files() {
     assert!(read(".vly", "").unwrap() == "Other.File" && read(".vly\\OpenWithProgids", "Other.File").is_some());
     assert!(read(".vly\\OpenWithProgids", "VlyGet.Package").is_none() && read("VlyGet.Package", "").is_none());
 
+    // Doctor puts back what's missing, and only that.
+    let state = || {
+        let found = pc.vlyget.examine();
+        found.iter().find(|finding| finding.what.contains(".vly files")).map(|finding| finding.can_fix)
+    };
+    let others = places.classes_key(".vly\\OpenWithProgids");
+    install(V1);
+    assert_eq!(state(), Some(false), "it's the other program's");
+    registry::delete_value(&others, "VlyGet.Package").unwrap();
+    assert_eq!(state(), Some(true));
+    pc.vlyget.fix(&mut Silent).unwrap();
+    assert!(registry::read(&others, "VlyGet.Package").unwrap().is_some() && read(".vly", "").unwrap() == "Other.File");
+    let odd = Value::number(1);
+    registry::write(&places.classes_key(".vly"), "", &odd).unwrap();
+    pc.vlyget.fix(&mut Silent).unwrap();
+    assert_eq!(registry::read(&places.classes_key(".vly"), "").unwrap(), Some(odd));
+    registry::delete_value(&places.classes_key(".vly"), "").unwrap();
+    assert_eq!(state(), Some(true));
+    pc.vlyget.fix(&mut Silent).unwrap();
+    assert_eq!((state(), read(".vly", "").unwrap().as_str()), (None, "VlyGet.Package"));
+    uninstall(&mut Watch::default());
+
     // Changed by something else since.
     install(V1);
     let command = places.classes_key("VlyGet.Package\\shell\\open\\command");
@@ -781,6 +803,7 @@ fn doctor_repairs_the_rest_around_a_replaced_command() {
     pc.vlyget.install(&pc.make(V1, |details| details["setup"] = commands), PLAIN, &mut Silent).unwrap();
     let (one, two) = (places.commands().join("one.exe"), places.commands().join("two.exe"));
     std::fs::write(&one, "theirs").unwrap();
+    std::fs::remove_file(one.with_extension("launch")).unwrap();
     std::fs::remove_file(&two).unwrap();
     std::fs::remove_file(places.programs.join("Dummy app.lnk")).unwrap();
     registry::delete_value(&places.environment_key(), "Path").unwrap();
@@ -797,18 +820,20 @@ fn doctor_repairs_the_rest_around_a_replaced_command() {
 #[test]
 fn doctor_brings_back_the_record() {
     let pc = Pc::new("doctor record");
-    pc.install(V1);
-    pc.install(V2);
+    let with_command = |details: &mut Json| details["setup"] = json!({ "commands": { "dummy": "app.exe" } });
+    pc.vlyget.install(&pc.make(V1, with_command), PLAIN, &mut Silent).unwrap();
+    pc.vlyget.install(&pc.make(V2, with_command), PLAIN, &mut Silent).unwrap();
     let record = pc.vlyget.places.record();
     for text in [Some("damaged"), None] {
         match text {
             Some(text) => std::fs::write(&record, text).unwrap(),
             None => std::fs::remove_file(&record).unwrap(),
         }
+        registry::delete_value(&pc.vlyget.places.environment_key(), "Path").unwrap();
         assert!(abouts(&pc.vlyget.examine()).contains(&("record".into(), true)));
         pc.vlyget.fix(&mut Silent).unwrap();
         assert_eq!(pc.vlyget.status("app").unwrap().version(), Some(V2));
-        assert_eq!(abouts(&pc.vlyget.examine()), []);
+        assert_eq!(abouts(&pc.vlyget.examine()), [], "once is enough, also for the PATH");
         pc.vlyget.rollback("app", PLAIN, &mut Silent).unwrap();
         pc.vlyget.rollback("app", PLAIN, &mut Silent).unwrap();
     }
