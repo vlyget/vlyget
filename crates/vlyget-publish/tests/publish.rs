@@ -2,15 +2,21 @@
 
 use std::path::Path;
 use std::process::{Command, Output};
-use vlyget_core::testkit::{Folder, dummy_app};
+use vlyget_core::testkit::{self, CATALOG_KEY, Folder, PACKAGE_KEY, Server, details, dummy_app, package};
 use vlyget_core::trust::Trust;
-use vlyget_core::{Kind, Package, Version};
+use vlyget_core::{Kind, Package, Silent, Version, VlyGet};
 
 const PASSPHRASE: &str = "correct horse battery";
 
 fn publish(folder: &Path, passphrase: &str, arguments: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vlyget-publish"));
-    command.current_dir(folder).env("VLYGET_TEST_PASSPHRASE", passphrase).args(arguments).output().unwrap()
+    command
+        .current_dir(folder)
+        .env("VLYGET_TEST_PASSPHRASE", passphrase)
+        .env("VLYGET_TEST_ANSWER", "yes")
+        .args(arguments)
+        .output()
+        .unwrap()
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -121,4 +127,121 @@ fn mistakes_in_the_app() {
     );
     bad(&folder, &["pack", "missing", "--key", "key.vlykey"], Kind::NotFound);
     bad(&folder, &["nonsense"], Kind::Usage);
+}
+
+/// A test key as a key file, made without this program.
+fn write_key(folder: &Path, purpose: &str, private: &[u8; 32]) {
+    use ed25519_dalek::pkcs8::EncodePrivateKey;
+    let pem = ed25519_dalek::SigningKey::from_bytes(private).to_pkcs8_encrypted_pem(PASSPHRASE, Default::default());
+    let public = vlyget_core::envelope::hex(&testkit::public(private));
+    let key = serde_json::json!({
+        "about": "TEST", "purpose": purpose, "owner": "TEST", "public": public, "private": pem.unwrap().as_str(),
+    });
+    std::fs::write(folder.join(format!("{purpose}.vlykey")), key.to_string()).unwrap();
+}
+
+#[test]
+fn from_packages_to_a_website() {
+    let (folder, server) = (Folder::new("catalog"), Server::start());
+    write_key(&folder, "catalog", &CATALOG_KEY);
+    let publish = |id: &str, version: Version| {
+        let mut details = details(id, version);
+        details["look"] = serde_json::json!({ "accent": "#8450a0" });
+        details["description"] = "Shows <b>& more".into();
+        server.put(&format!("{id}-{version}.vly"), package(&details, &[("app.exe", b"MZ")]))
+    };
+    let (one, two) = (publish("app", Version(1, 0, 0)), publish("app", Version(1, 1, 0)));
+    let sign = ["sign-catalog", "--key", "catalog.vlykey"];
+    good(&folder, &["add", &two, "--keywords", "toy, small", "--released", "2027-01-02"]);
+    let error = bad(&folder, &sign, Kind::Usage);
+    assert!(error.contains("--serial 1"), "{error}");
+    let said = good(&folder, &[&sign[..], &["--serial", "1"]].concat());
+    assert!(said.contains("+ app is a new app") && said.contains(&two), "{said}");
+
+    // An older one that comes later doesn't become the newest.
+    good(&folder, &["add", &one]);
+    bad(&folder, &["add", &one], Kind::Conflict);
+    server.put("app-1.0.0.vly", package(&details("app", Version(1, 0, 0)), &[("app.exe", b"MZ changed")]));
+    let error = bad(&folder, &["add", &one], Kind::Conflict);
+    assert!(error.contains("other contents"), "{error}");
+    server.put("bad.vly", b"not a package".to_vec());
+    bad(&folder, &["add", &format!("{}bad.vly", server.url)], Kind::Untrusted);
+    bad(&folder, &["add", &format!("{}missing.vly", server.url)], Kind::Network);
+    bad(&folder, &["add", "http://example.com/a.vly"], Kind::Network);
+
+    good(&folder, &["withdraw", "app", "1.1.0", "--reason", "It's <broken>"]);
+    bad(&folder, &["withdraw", "app", "9.0.0", "--reason", "x"], Kind::NotFound);
+    let said = good(&folder, &sign);
+    for line in [
+        "number 2",
+        "+ app 1.0.0 is a new version",
+        "! app 1.1.0: withdrawn was \"\", now \"It's <broken>\"",
+        "was \"1.1.0\", now \"1.0.0\"",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+    assert!(good(&folder, &sign).contains("None. It's only good for longer."));
+    bad(&folder, &[&sign[..], &["--serial", "3"]].concat(), Kind::Usage);
+    let output = Command::new(env!("CARGO_BIN_EXE_vlyget-publish")).current_dir(&*folder).args(sign).output().unwrap();
+    assert_eq!(output.status.code(), Some(Kind::NeedsAnswer.exit_code()), "nobody agreed");
+    let said = good(&folder, &["verify", "catalog/catalog.vlycat"]);
+    assert!(said.contains("Number  3") && said.contains("app 1.0.0 (2 versions)"), "{said}");
+
+    good(&folder, &["site", "--out", "site ü"]);
+    good(&folder, &["site", "--out", "site ü"]);
+    let read = |name: &str| std::fs::read_to_string(folder.join("site ü").join(name)).unwrap();
+    let page = read("apps/app.html");
+    let expected =
+        ["vlyget install app<", "Shows &lt;b&gt;&amp; more", "It&#39;s &lt;broken&gt;", "Writes a small file", &one];
+    for text in expected {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    assert!(!page.contains("<script") && !page.contains(&format!("href=\"{two}")), "a withdrawn one has no link");
+    assert!(read("index.html").contains("apps/app.html"));
+    std::fs::create_dir(folder.join("mine")).unwrap();
+    std::fs::write(folder.join("mine/index.html"), "mine").unwrap();
+    bad(&folder, &["site", "--out", "mine"], Kind::Conflict);
+}
+
+/// Everything, from an app's folder to another PC and gone again.
+#[test]
+fn from_start_to_finish() {
+    let (folder, server) = (Folder::new("whole chain Ünï 日本"), Server::start());
+    write_key(&folder, "catalog", &CATALOG_KEY);
+    write_key(&folder, "package", &PACKAGE_KEY);
+    let mut places = folder.places();
+    testkit::prepare(&places);
+    places.catalog_url = format!("{}catalog.vlycat", server.url);
+    let vlyget = VlyGet::new(places);
+
+    let release = |version: Version| {
+        app(&folder, &version.to_string());
+        std::fs::write(folder.join("the app ü/app.exe"), dummy_app(version)).unwrap();
+        good(&folder, &["pack", "the app ü", "--key", "package.vlykey"]);
+        let name = format!("app-{version}.vly");
+        let url = server.put(&name, std::fs::read(folder.join(&name)).unwrap());
+        good(&folder, &["add", &url]);
+        let serial = version.0.to_string();
+        good(&folder, &["sign-catalog", "--key", "catalog.vlykey", "--serial", &serial]);
+        server.put("catalog.vlycat", std::fs::read(folder.join("catalog/catalog.vlycat")).unwrap());
+    };
+    let install_newest = || {
+        let catalog = vlyget.refresh(&mut Silent).unwrap().catalog;
+        let found = catalog.search("dummy")[0];
+        let newest = found.release(found.latest.unwrap()).unwrap();
+        let download = vlyget.download(found, newest, &mut Silent).unwrap();
+        vlyget.install(&download.package, Default::default(), &mut Silent).unwrap()
+    };
+    let active = || vlyget_core::package::hash_file(&vlyget.places.current("app").join("app.exe")).unwrap();
+    let hash = |version| vlyget_core::package::hash(&dummy_app(version)[..]).unwrap();
+    let (one, two) = (Version(1, 0, 0), Version(2, 0, 0));
+    release(one);
+    assert_eq!(install_newest().version, one);
+    release(two);
+    assert_eq!(install_newest().from, Some(one));
+    assert_eq!(active(), hash(two));
+    vlyget.rollback("app", Default::default(), &mut Silent).unwrap();
+    assert_eq!(active(), hash(one));
+    vlyget.uninstall("app", false, Default::default(), &mut Silent).unwrap();
+    assert!(vlyget.list().unwrap().is_empty() && !vlyget.places.app("app").exists());
 }

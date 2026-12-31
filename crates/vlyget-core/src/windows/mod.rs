@@ -1,5 +1,6 @@
 //! The parts that talk to Windows. Everything unsafe is in here.
 
+pub mod http;
 pub mod junction;
 pub mod process;
 pub mod registry;

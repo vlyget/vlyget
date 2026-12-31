@@ -11,13 +11,23 @@ pub struct Screen {
     json: Map<String, Value>,
     warnings: Vec<String>,
     step: String,
+    /// For when some of several things failed, but there's still more to say.
+    pub failed: Option<Error>,
     /// What the progress says now, if there's any on the screen.
     percent: Option<u64>,
 }
 
 impl Screen {
     pub fn new(is_json: bool, is_quiet: bool) -> Self {
-        Self { is_json, is_quiet, json: Map::new(), warnings: Vec::new(), step: String::new(), percent: None }
+        Self {
+            is_json,
+            is_quiet,
+            json: Map::new(),
+            warnings: Vec::new(),
+            step: String::new(),
+            failed: None,
+            percent: None,
+        }
     }
 
     /// For people.
@@ -36,9 +46,20 @@ impl Screen {
 
     pub fn warn(&mut self, text: &str) {
         self.clear_progress();
+        if self.warnings.iter().any(|warning| warning == text) {
+            return; // it's the same for each app
+        }
         self.warnings.push(text.into());
         if !self.is_json {
             eprintln!("Warning: {text}");
+        }
+    }
+
+    /// What went wrong with one of several.
+    pub fn problem(&mut self, name: &str, error: &Error) {
+        self.clear_progress();
+        if !self.is_json {
+            eprintln!("\n{name}: {error}");
         }
     }
 
@@ -78,15 +99,13 @@ impl Screen {
 
     pub fn finish(&mut self, result: Result<()>) -> ExitCode {
         self.clear_progress();
+        let result = result.and_then(|()| self.failed.take().map_or(Ok(()), Err));
         let code = result.as_ref().err().map_or(0, |error| error.kind.exit_code());
         if self.is_json {
             self.json.insert("ok".into(), result.is_ok().into());
             self.json.insert("warnings".into(), self.warnings.clone().into());
             if let Err(error) = &result {
-                let error = json!({
-                    "code": error.kind.code(), "what": error.what, "changed": error.changed, "next": error.next,
-                });
-                self.json.insert("error".into(), error);
+                self.json.insert("error".into(), error_json(error));
             }
             let _ = writeln!(std::io::stdout(), "{}", Value::Object(std::mem::take(&mut self.json)));
         } else if let Err(error) = &result {
@@ -124,6 +143,10 @@ impl Observer for Screen {
             Event::Warning(text) => self.warn(&text),
         }
     }
+}
+
+pub fn error_json(error: &Error) -> Value {
+    json!({ "code": error.kind.code(), "what": error.what, "changed": error.changed, "next": error.next })
 }
 
 pub fn size(bytes: u64) -> String {

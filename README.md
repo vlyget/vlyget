@@ -6,14 +6,13 @@ A small package manager for vlyth's own Windows apps. An app comes as one signed
 also installs without internet. It never needs administrator access.
 
 > [!NOTE]
-> This is being built in stages. So far there are packages: making and signing them, and installing,
-> updating, going back and removing in the terminal. The catalog, the install window and an installer for
-> VlyGet itself come next.
+> This is being built in stages. So far there are packages, the catalog and everything in the terminal.
+> The install window and an installer for VlyGet itself come next.
 
 ```powershell
-vlyget inspect driftglass-0.6.0.vly   # who signed it, and what it would do
-vlyget install driftglass-0.6.0.vly
-vlyget list
+vlyget search dock
+vlyget install driftglass             # or several at once, or a .vly file
+vlyget update --all
 vlyget rollback driftglass            # back to the version before
 vlyget uninstall driftglass           # keeps its settings
 ```
@@ -32,7 +31,8 @@ get around them, and never turns them off or adds exceptions.
 ## Documents
 
 - [The `.vly` format](docs/format.md), with JSON Schemas for [the header](docs/schema/header.schema.json) and
-  [`vlyget.json`](docs/schema/vlyget.schema.json)
+  [`vlyget.json`](docs/schema/vlyget.schema.json), and [the catalog](docs/schema/catalog.schema.json)
+- [Publishing a version, the catalog and the website](docs/publishing.md)
 - [Apps that update themselves](docs/self-updating-apps.md)
 - [Keys: creating, backing up, and what to do if one is lost or stolen](docs/keys.md)
 - [Decisions](docs/decisions.md)
@@ -53,7 +53,7 @@ cargo build --release
 |---|---|
 | `vlyget-core` | All the logic. It never prints anything |
 | `vlyget-cli` | `vlyget.exe`, and the launcher for terminal commands of apps |
-| `vlyget-publish` | For the developer: creates keys, and signs packages. It never uploads anything |
+| `vlyget-publish` | For the developer: creates keys, signs packages and the catalog, and makes the website. It never uploads anything |
 
 A build only installs something once there are keys in `crates/vlyget-core/trusted-keys.txt`. See [Keys](docs/keys.md).
 

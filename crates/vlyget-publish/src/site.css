@@ -1,0 +1,37 @@
+:root {
+  color-scheme: light dark;
+  --text: #1b1a1f; --soft: #5f5c68; --page: #f7f6f9; --card: #ffffff; --line: #dfdce5; --link: #0067a8; --warn: #9a3412;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --text: #f1eff5; --soft: #aaa6b5; --page: #17161a; --card: #222026; --line: #38353f; --link: #6cc1f5; --warn: #fdba74; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+main, header, footer { max-width: 760px; margin: 0 auto; padding: 0 20px; }
+header { padding-top: 40px; }
+footer { padding-top: 32px; padding-bottom: 48px; color: var(--soft); font-size: 14px; }
+a { color: var(--link); }
+h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; }
+h2 { font-size: 19px; margin: 36px 0 8px; }
+p { margin: 0 0 12px; }
+.soft { color: var(--soft); }
+.apps { list-style: none; margin: 24px 0 0; padding: 0; display: grid; gap: 12px; }
+.apps a { display: flex; gap: 16px; align-items: center; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; color: inherit; text-decoration: none; }
+.apps a:hover, .apps a:focus-visible { border-color: var(--link); }
+.apps strong { display: block; font-size: 17px; }
+.about { flex: 1; min-width: 0; }
+.icon { width: 48px; height: 48px; flex: none; border-radius: 10px; }
+.letter { display: grid; place-items: center; background: #55515f; color: #ffffff; font-size: 24px; font-weight: 600; }
+.top { display: flex; gap: 20px; align-items: center; margin-top: 20px; }
+.top .icon { width: 72px; height: 72px; border-radius: 16px; }
+pre { margin: 0 0 12px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 14px; }
+.hash { overflow-wrap: anywhere; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0; }
+dt { color: var(--soft); }
+dd { margin: 0; min-width: 0; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--soft); font-weight: 400; }
+.warn { color: var(--warn); font-weight: 600; }

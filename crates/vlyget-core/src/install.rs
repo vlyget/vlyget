@@ -3,6 +3,7 @@
 //! It makes no difference where a package came from. All of it happens in a [`Transaction`].
 
 use crate::app::{Actual, Status, VlyGet};
+use crate::catalog::Advice;
 use crate::error::{Error, Kind, Result};
 use crate::events::Observer;
 use crate::header::{Header, minimum_build};
@@ -62,6 +63,7 @@ pub struct Look {
     pub is_running: bool,
     pub is_damaged: bool,
     pub outside: Option<Outside>,
+    pub catalog: Advice,
     pub setup: setup::Plan,
 }
 
@@ -104,6 +106,7 @@ impl VlyGet {
             is_running: status.as_ref().is_some_and(|status| status.is_running),
             is_damaged: status.as_ref().is_some_and(Status::is_damaged),
             outside: if situation == Situation::New { self.outside(header) } else { None },
+            catalog: self.advice(&header.id, header.version),
             setup: setup::plan(&self.places, record, header)?,
             situation,
         })
@@ -137,6 +140,7 @@ impl VlyGet {
     /// Whether this may be installed, given what the user agreed to.
     fn check(&self, look: &Look, header: &Header, options: Options) -> Result<()> {
         let name = &header.name;
+        look.catalog.check(name, header.version)?;
         let conflict = |what: String, next: String| Err(Error::new(Kind::Conflict, what, next));
         if !system::can_run(header.arch) {
             return conflict(format!("{name} {} is for PCs with an ARM processor.", header.version), String::new());
@@ -268,6 +272,13 @@ impl VlyGet {
 
     /// What `rollback` would go back to.
     pub fn rollback_target(&self, status: &Status) -> Result<Target> {
+        let target = self.find_rollback_target(status)?;
+        let version = target.kept.version;
+        self.advice(&status.id, version).check(&target.kept.header.name, version)?;
+        Ok(target)
+    }
+
+    fn find_rollback_target(&self, status: &Status) -> Result<Target> {
         let (id, app) = (&status.id, &status.app);
         let name = &app.active.header.name;
         let from_package = |kept: &Kept| {
@@ -415,7 +426,8 @@ impl VlyGet {
         plan.warnings.iter().for_each(|warning| txn.observer.warn(warning));
         let before = old.map(|old| old.setup.clone()).unwrap_or_default();
         let setup = plan.apply(&self.places, txn, record, &active, &before)?;
-        record.apps.insert(id, App { active, previous, installed: Time::now(), setup });
+        let pinned = old.is_some_and(|old| old.pinned);
+        record.apps.insert(id, App { active, previous, pinned, installed: Time::now(), setup });
         Ok(())
     }
 

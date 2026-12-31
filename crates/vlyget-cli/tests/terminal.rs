@@ -3,13 +3,14 @@
 use serde_json::{Value as Json, json};
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use vlyget_core::testkit::{self, Folder, details, dummy_app, package};
+use vlyget_core::testkit::{self, CATALOG_KEY, Folder, Server, details, dummy_app, package};
 use vlyget_core::windows::junction;
 use vlyget_core::{Kind, Places, Silent, Version, VlyGet};
 
 struct Pc {
     folder: Folder,
     places: Places,
+    server: Server,
 }
 
 impl Pc {
@@ -17,13 +18,14 @@ impl Pc {
         let folder = Folder::new(&format!("{name} Ünï 日本"));
         let places = folder.places();
         testkit::prepare(&places);
-        Self { folder, places }
+        Self { folder, places, server: Server::start() }
     }
 
     fn command(&self, arguments: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_vlyget"));
         command.current_dir(&*self.folder).env("VLYGET_TEST_HOME", &*self.folder);
         command.env("VLYGET_TEST_REGISTRY", self.folder.registry()).args(arguments);
+        command.env("VLYGET_TEST_CATALOG", format!("{}catalog.vlycat", self.server.url));
         command
     }
 
@@ -59,10 +61,10 @@ fn from_start_to_finish() {
     pc.make("two.vly", Version(2, 0, 0), |_| {});
     assert_eq!(pc.json(&["list"], 0)["apps"], json!([]));
     let look = pc.json(&["install", "one ü.vly", "--dry-run"], 0);
-    assert!(look["action"] == "install" && look["dryRun"] == true, "{look}");
+    assert!(look["results"][0]["action"] == "install" && look["dryRun"] == true, "{look}");
     assert!(!pc.places.record().exists());
     pc.json(&["install", "one ü.vly", "--yes"], 0);
-    assert_eq!(pc.json(&["install", "two.vly", "--yes"], 0)["from"], "1.0.0");
+    assert_eq!(pc.json(&["install", "two.vly", "--yes"], 0)["results"][0]["from"], "1.0.0");
     let list = pc.json(&["list"], 0);
     assert!(list["apps"][0]["version"] == "2.0.0" && list["apps"][0]["previous"] == "1.0.0", "{list}");
     assert_eq!(pc.json(&["info", "app"], 0)["details"]["license"], "MIT");
@@ -229,4 +231,130 @@ fn stop_at(step: u32, repairs: bool) -> bool {
     assert_eq!(done["version"], if was_complete { "2.0.0" } else { "1.0.0" }, "step {step}: {done}");
     assert!(!pc.places.journal().exists() && !pc.places.work().exists(), "step {step}");
     true
+}
+
+/// Puts these versions of these apps on the server, and a catalog with them.
+fn publish(pc: &Pc, serial: u64, apps: &[(&str, &[Version], Option<Version>)]) {
+    let listed = apps.iter().map(|(id, versions, withdrawn)| {
+        let files: Vec<(Version, String, Vec<u8>)> = versions
+            .iter()
+            .map(|version| {
+                let mut details = details(id, *version);
+                details["updates"] = "self".into();
+                let bytes = package(&details, &[("app.exe", &dummy_app(*version))]);
+                (*version, pc.server.put(&format!("{id}-{version}.vly"), bytes.clone()), bytes)
+            })
+            .collect();
+        let reason = |version| (Some(version) == *withdrawn).then_some("It loses settings");
+        let list: Vec<_> = files.iter().map(|(v, url, bytes)| (*v, url.as_str(), &bytes[..], reason(*v))).collect();
+        testkit::listed(id, &list)
+    });
+    let catalog = testkit::catalog(serial, 30, listed.collect());
+    pc.server.put("catalog.vlycat", testkit::sign_catalog(&catalog, &CATALOG_KEY));
+}
+
+#[test]
+fn by_name() {
+    const V1: Version = Version(1, 0, 0);
+    const V2: Version = Version(2, 0, 0);
+    let pc = Pc::new("by name");
+    assert_eq!(pc.json(&["search"], Kind::Network.exit_code())["error"]["code"], "network");
+    publish(&pc, 1, &[("one", &[V1], None), ("two", &[V1], None)]);
+    assert_eq!(pc.json(&["search", "TOY", "one"], 0)["apps"][0]["latest"], "1.0.0");
+    assert_eq!(pc.json(&["info", "one"], 0)["listed"]["id"], "one");
+
+    // One that doesn't exist, or can't, doesn't stop the others.
+    let done = pc.json(&["install", "Not_A_Name", "one@x", "one", "-y", "--dry-run"], Kind::Usage.exit_code());
+    assert_eq!(done["results"][2]["ok"], true, "{done}");
+    let done = pc.json(&["install", "one", "nope", "two", "one", "-y"], Kind::NotFound.exit_code());
+    let results = done["results"].as_array().unwrap();
+    assert_eq!(results.iter().map(|r| r["ok"].as_bool().unwrap()).collect::<Vec<_>>(), [true, false, true]);
+    assert!(results[1]["error"]["code"] == "not-found" && done["error"]["changed"].is_string(), "{done}");
+    let said = String::from_utf8(pc.run(&["install", "one", "nope", "-y"]).stderr).unwrap();
+    assert!(said.contains("nope: The catalog has no app") && said.contains("1 of 2 didn't work: nope."), "{said}");
+    assert_eq!(pc.json(&["install", "one", "-y"], 0)["results"][0]["action"], "none");
+    assert_eq!(pc.json(&["install", "nope", "nada", "-y"], 3)["error"]["code"], "not-found");
+
+    publish(&pc, 2, &[("one", &[V1, V2], None), ("two", &[V1, V2], None)]);
+    assert_eq!(pc.json(&["refresh"], 0)["serial"], 2);
+    assert_eq!(pc.json(&["list"], 0)["apps"][0]["newer"], "2.0.0");
+    assert_eq!(pc.json(&["pin", "two"], 0)["warnings"].as_array().unwrap().len(), 1, "it can update itself");
+    let look = pc.json(&["update"], 0);
+    assert!(look["updates"][0]["to"] == "2.0.0" && look["updates"][1]["pinned"] == true, "{look}");
+    assert_eq!(pc.json(&["update", "two", "-y"], 0)["results"], json!([]));
+    let done = pc.json(&["update", "--all", "-y"], 0);
+    assert!(done["results"].as_array().unwrap().len() == 1 && done["results"][0]["from"] == "1.0.0", "{done}");
+    pc.json(&["unpin", "two"], 0);
+    pc.json(&["update", "--all", "-y"], 0);
+    assert_eq!(pc.json(&["list"], 0)["apps"][1]["version"], "2.0.0");
+
+    // A version that's withdrawn after it was installed.
+    publish(&pc, 3, &[("one", &[V1, V2], Some(V2)), ("two", &[V1, V2], None)]);
+    pc.json(&["refresh"], 0);
+    let list = pc.json(&["list"], 0);
+    assert_eq!(list["apps"][0]["withdrawn"], "It loses settings");
+    assert!(list["warnings"][0].as_str().unwrap().contains("vlyget install one --allow-older"), "{list}");
+    let error = pc.json(&["install", "one@2.0.0", "-y"], Kind::Withdrawn.exit_code());
+    assert!(error["error"]["next"].as_str().unwrap().contains("1.0.0"), "{error}");
+    assert_eq!(pc.json(&["update", "--all", "-y"], 0)["results"], json!([]), "it's never taken away by itself");
+    assert_eq!(pc.json(&["update", "one", "-y"], Kind::Conflict.exit_code())["error"]["code"], "conflict");
+    assert_eq!(pc.json(&["install", "one@2.0.0", "-y", "--repair"], 9)["error"]["code"], "withdrawn");
+    pc.json(&["install", "one", "-y", "--allow-older"], 0);
+    assert_eq!(pc.json(&["rollback", "one", "-y"], 9)["error"]["code"], "withdrawn");
+
+    // Without the server, everything that's already here still works.
+    pc.server.remove("catalog.vlycat");
+    for command in [&["list"][..], &["info", "one"], &["rollback", "two", "-y"], &["uninstall", "two", "-y"]] {
+        pc.json(command, 0);
+    }
+    pc.json(&["refresh"], 6);
+}
+
+#[test]
+fn moving_to_another_pc() {
+    const V1: Version = Version(1, 0, 0);
+    const V2: Version = Version(2, 0, 0);
+    let apps: &[(&str, &[Version], Option<Version>)] = &[("one", &[V1, V2], None), ("two", &[V1, V2], None)];
+    let old = Pc::new("old");
+    publish(&old, 1, apps);
+    old.json(&["install", "one@1.0.0", "two@1.0.0", "-y"], 0);
+    old.json(&["pin", "two"], 0);
+    old.json(&["export", "apps ü.json"], 0);
+    old.json(&["export", "apps ü.json"], Kind::Conflict.exit_code());
+    old.json(&["export", "apps ü.json", "-y"], 0);
+
+    let new = Pc::new("new");
+    publish(&new, 1, apps);
+    std::fs::copy(old.folder.join("apps ü.json"), new.folder.join("list.json")).unwrap();
+    new.json(&["import", "list.json", "--dry-run"], 0);
+    assert_eq!(new.json(&["list"], 0)["apps"], json!([]));
+    new.json(&["import", "list.json", "-y"], 0);
+    let list = new.json(&["list"], 0);
+    let state = |index: usize| (list["apps"][index]["version"].clone(), list["apps"][index]["pinned"].clone());
+    assert_eq!((state(0), state(1)), ((json!("2.0.0"), json!(false)), (json!("1.0.0"), json!(true))));
+    assert_eq!(new.json(&["import", "list.json", "-y"], 0)["skipped"], json!(["one", "two"]));
+    std::fs::write(new.folder.join("list.json"), "{}").unwrap();
+    new.json(&["import", "list.json", "-y"], Kind::Usage.exit_code());
+}
+
+#[test]
+fn an_expired_catalog_says_so_every_time() {
+    let pc = Pc::new("expired");
+    let (one, two) = (Version(1, 0, 0), Version(2, 0, 0));
+    let path = pc.make("a.vly", one, |_| {});
+    let bytes = std::fs::read(path).unwrap();
+    let url = "https://example.com/a.vly";
+    let app = testkit::listed("app", &[(one, url, &bytes, Some("It loses settings")), (two, url, &bytes, None)]);
+    pc.json(&["install", "a.vly", "-y"], 0);
+    pc.json(&["pin", "app"], 0);
+    pc.server.put("catalog.vlycat", testkit::sign_catalog(&testkit::catalog(1, -1, vec![app]), &CATALOG_KEY));
+    pc.json(&["refresh"], 0);
+    for (command, code) in
+        [(&["list"][..], 0), (&["info", "app"], 0), (&["inspect", "a.vly"], 0), (&["install", "a.vly", "-y"], 9)]
+    {
+        let warnings = pc.json(command, code)["warnings"].to_string();
+        assert!(warnings.contains("The catalog expired"), "{command:?}: {warnings}");
+    }
+    // `update` would skip it, because it's pinned.
+    assert!(pc.json(&["list"], 0)["warnings"].to_string().contains("vlyget install app"));
 }

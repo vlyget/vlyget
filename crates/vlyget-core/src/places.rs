@@ -8,6 +8,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::GUID;
 
+/// Where the signed catalog is published.
+pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/vlyth-exe/vlyget/master/catalog/catalog.vlycat";
 /// Whether this was built for tests, and so trusts the test keys.
 pub const IS_FOR_TESTS: bool = cfg!(feature = "test-hooks");
 /// VlyGet is a package too.
@@ -26,6 +28,7 @@ pub struct Places {
     pub registry: String,
     /// Whether this is the real PC, and not a test.
     pub is_real: bool,
+    pub catalog_url: String,
     /// This VlyGet, for Windows' list of installed apps if no VlyGet is installed.
     pub exe: PathBuf,
 }
@@ -53,7 +56,8 @@ impl Places {
             };
             let (folder, registry) = (variable("VLYGET_TEST_HOME")?, variable("VLYGET_TEST_REGISTRY")?);
             let exe = std::env::current_exe().doing(|| "find this program".into())?;
-            Ok(Self { exe, ..crate::testkit::places_in(folder.as_ref(), &registry) })
+            let catalog_url = std::env::var("VLYGET_TEST_CATALOG").unwrap_or("http://127.0.0.1:1/".into());
+            Ok(Self { exe, catalog_url, ..crate::testkit::places_in(folder.as_ref(), &registry) })
         }
         #[cfg(not(feature = "test-hooks"))]
         Self::real()
@@ -68,6 +72,7 @@ impl Places {
             local,
             registry: String::new(),
             is_real: true,
+            catalog_url: CATALOG_URL.into(),
             exe: std::env::current_exe().doing(|| "find this program".into())?,
         })
     }
@@ -101,6 +106,16 @@ impl Places {
     }
     pub fn journal(&self) -> PathBuf {
         self.root.join("pending.json")
+    }
+    pub fn downloads(&self) -> PathBuf {
+        self.root.join("downloads")
+    }
+    /// The last catalog that was accepted, as it was signed.
+    pub fn catalog(&self) -> PathBuf {
+        self.root.join("catalog.vlycat")
+    }
+    pub fn catalog_state(&self) -> PathBuf {
+        self.root.join("catalog-state.json")
     }
     pub fn lock(&self) -> PathBuf {
         self.root.join("lock")

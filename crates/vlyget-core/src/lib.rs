@@ -6,12 +6,14 @@
 compile_error!("a release can't have the test-hooks feature, because that trusts the test keys");
 
 pub mod app;
+pub mod catalog;
 pub mod envelope;
 pub mod error;
 pub mod events;
 pub mod header;
 pub mod install;
 pub mod names;
+pub mod online;
 pub mod package;
 pub mod places;
 pub mod record;

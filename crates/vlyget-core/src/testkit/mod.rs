@@ -1,15 +1,20 @@
 //! Helpers for tests, here and in the other crates. Never in a release.
 
+use crate::catalog::{Catalog, Listed, Release};
 use crate::header::{FileEntry, Header, Manifest};
 use crate::package::{self, hash};
 use crate::places::{LAUNCHER, Places};
+use crate::time::{DAY, Time};
 use crate::trust::{Purpose, TrustedKey};
 use crate::version::Version;
 use crate::windows::{process, registry};
 use ed25519_dalek::{Signer, SigningKey};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Private keys that everyone can see. `test-keys.txt` has the public ones.
@@ -79,6 +84,7 @@ pub fn places_in(folder: &Path, registry: &str) -> Places {
         local,
         registry: registry.into(),
         is_real: false,
+        catalog_url: "http://127.0.0.1:1/".into(), // where nothing answers
         exe: folder.join("tools").join("vlyget.exe"),
     }
 }
@@ -187,6 +193,89 @@ pub fn package(details: &serde_json::Value, files: &[(&str, &[u8])]) -> Vec<u8> 
     let (header, packed) = header(details, files);
     let key = TrustedKey { purpose: Purpose::Package, public: public(&PACKAGE_KEY), owner: String::new() };
     package::write(&header, &packed, &key, |bytes| sign(&PACKAGE_KEY, bytes)).unwrap()
+}
+
+/// A web server on this PC, for as long as it exists. It has whatever was put in it.
+pub struct Server {
+    pub url: String,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+}
+
+impl Server {
+    pub fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let files = Arc::new(Mutex::new(HashMap::<String, Vec<u8>>::new()));
+        let shared = Arc::downgrade(&files);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (Ok(mut stream), Some(files)) = (stream, shared.upgrade()) else { return };
+                let mut request = Vec::new();
+                let mut byte = [0];
+                while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|count| count == 1) {
+                    request.push(byte[0]);
+                }
+                let request = String::from_utf8_lossy(&request).into_owned();
+                let path = request.split(' ').nth(1).unwrap_or_default().trim_start_matches('/');
+                let found = files.lock().unwrap().get(path).cloned();
+                let (status, body) = found.map_or(("404 Not Found", Vec::new()), |body| ("200 OK", body));
+                let start = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(start.as_bytes()).and_then(|()| stream.write_all(&body));
+            }
+        });
+        Self { url, files }
+    }
+
+    /// Gives back its address.
+    pub fn put(&self, name: &str, bytes: impl Into<Vec<u8>>) -> String {
+        self.files.lock().unwrap().insert(name.into(), bytes.into());
+        format!("{}{name}", self.url)
+    }
+
+    pub fn remove(&self, name: &str) {
+        self.files.lock().unwrap().remove(name);
+    }
+}
+
+/// An entry with these versions. Each has its address, its `.vly`, and why it was withdrawn if it was.
+pub fn listed(id: &str, versions: &[(Version, &str, &[u8], Option<&str>)]) -> Listed {
+    let mut releases: Vec<Release> = Vec::new();
+    for (version, url, bytes, withdrawn) in versions {
+        releases.push(Release {
+            version: *version,
+            url: (*url).into(),
+            size: bytes.len() as u64,
+            sha256: hash(*bytes).unwrap(),
+            released: "2027-01-01".parse().unwrap(),
+            withdrawn: withdrawn.map(String::from),
+        });
+    }
+    releases.sort_by_key(|release| std::cmp::Reverse(release.version));
+    let mut app = Listed {
+        id: id.into(),
+        name: format!("Dummy {id}"),
+        description: "An app for tests".into(),
+        homepage: "https://example.com/dummy".into(),
+        license: "MIT".into(),
+        keywords: vec!["toy".into()],
+        changes: Vec::new(),
+        accent: None,
+        latest: None,
+        versions: releases,
+    };
+    app.latest = app.newest_good();
+    app
+}
+
+/// Good for `days` from now, which can be in the past.
+pub fn catalog(serial: u64, days: i64, apps: Vec<Listed>) -> Catalog {
+    let expires = Time(Time::now().0 + days * DAY);
+    Catalog { schema: 1, serial, created: Time(expires.0 - 90 * DAY), expires, apps }
+}
+
+pub fn sign_catalog(catalog: &Catalog, private: &[u8; 32]) -> Vec<u8> {
+    let json = serde_json::to_vec(catalog).unwrap();
+    crate::envelope::seal(Purpose::Catalog, &public(private), &json, |bytes| sign(private, bytes))
 }
 
 #[test]

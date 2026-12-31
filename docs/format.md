@@ -90,9 +90,32 @@ Text that's shown can't have control characters, or invisible ones that reorder 
 
 ## The catalog
 
-The catalog uses the same signed start, with `VLYCAT` instead of `VLYPKG` and nothing after the
-signature. Because the first bytes are signed too, a package can never pass for a catalog or the
-other way round. The two kinds also have separate keys. The rest comes with stage 2.
+`catalog.vlycat` is one signed file that lists every app. It starts in the same way as a package:
+
+| Offset | Bytes | What |
+|---|---|---|
+| 0 | 6 | `VLYCAT` in ASCII |
+| 6 | 2 | Format version, `1` |
+| 8 | 8 | Key ID, of a **catalog** key |
+| 16 | 4 | Length of the JSON, *n*. 1 to 4,194,304 |
+| 20 | *n* | JSON in UTF-8, as in [`schema/catalog.schema.json`](schema/catalog.schema.json) |
+| 20 + *n* | 64 | Ed25519 signature over bytes 0 to 20 + *n*. Nothing comes after it |
+
+The first bytes are signed too, so a package can never pass for a catalog or the other way round, and
+the two kinds have separate keys.
+
+VlyGet reads it in the same order as a package: the signature first, and only then the JSON. Then:
+
+- **An older one is refused.** `serial` goes up with every catalog, and VlyGet remembers the highest one it
+  accepted, also if the saved catalog is deleted. Two different catalogs with the same number are refused too.
+- **An expired one still works**, with a warning that newer or withdrawn versions may be missing.
+- **Unknown fields are ignored**, unlike in packages. Otherwise adding one would cut off older VlyGets, which
+  then couldn't update themselves. A change that old versions must not ignore gets a new `schema` number.
+- **`latest` has to be right**: the newest version that isn't withdrawn.
+
+A download has to pass two separate checks. Its size, SHA-256, ID and version have to be those in the
+catalog, **and** it has to be a validly signed package. So someone who steals only the catalog key
+can't make VlyGet install anything new, and someone who steals only the package key can't get it into the catalog.
 
 ## Why not something that exists?
 
