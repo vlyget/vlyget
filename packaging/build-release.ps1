@@ -20,7 +20,7 @@ Push-Location $root
 try {
     $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
     $version = ($metadata.packages | Where-Object name -eq 'vlyget-cli').version
-    if (-not $BaseUrl) { $BaseUrl = "https://github.com/vlyth-exe/vlyget/releases/download/v$version" }
+    if (-not $BaseUrl) { $BaseUrl = "https://github.com/vlyget/vlyget/releases/download/v$version" }
     if (Test-Path -LiteralPath $dist) { throw "$dist already exists. Look at what's in it, and move it away." }
     New-Item -ItemType Directory -Path $dist | Out-Null
 

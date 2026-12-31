@@ -26,6 +26,19 @@ the first one, every VlyGet already trusts the spare, and nobody has to reinstal
 The private key is a standard encrypted PKCS#8 key (scrypt and AES) inside a small JSON file. If
 `vlyget-publish` ever stops working, OpenSSL can still open it.
 
+## A key for GitHub
+
+If GitHub signs an app, give it a package key of its own:
+
+```powershell
+vlyget-publish keygen --kind package --out "$HOME\Keys\package-github.vlykey"
+```
+
+Add its public line to `trusted-keys.txt` too. [Publishing](publishing.md#letting-github-sign-an-app) says where the
+rest goes. Never put another key on GitHub, least of all the catalog key. Whoever gets into the repository could take
+this one, and sign any app with it. They still couldn't offer it to everyone, because that takes the catalog. And you
+can remove this key in a VlyGet that's signed with one of the others.
+
 ## Backups
 
 - Copy each `.vlykey` to two places that aren't this PC, such as a USB stick in a drawer and an

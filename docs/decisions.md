@@ -44,7 +44,7 @@ Small ones that were made while building. The newest are at the end.
 
 - **It's a signed file, `catalog.vlycat`**, and not a `.json` with a separate signature. Two files could be out of
   step for a moment while they're uploaded.
-- **Its address is built in**: `https://raw.githubusercontent.com/vlyth-exe/vlyget/master/catalog/catalog.vlycat`. The
+- **Its address is built in**: `https://raw.githubusercontent.com/vlyget/vlyget/master/catalog/catalog.vlycat`. The
   maintainer chose this. The `vlyget` repository **has to be made public before the first release**, because every
   VlyGet keeps asking there.
 - **6 hours** is how old the saved catalog can be before it's fetched again.
@@ -117,6 +117,8 @@ Small ones that were made while building. The newest are at the end.
 - **Tests run in a build that refuses to work outside a test folder** (`test-hooks`), so running one by mistake
   can't touch the real VlyGet or Driftglass.
 - **`vlyget-publish keygen` refuses to write into a Git repository.**
+- **GitHub can sign apps, but not the catalog.** Its key is a secret there, and could be stolen with the account. So it
+  has a package key of its own, and offering something to everyone still takes the catalog key, which isn't there.
 - **Private keys are standard encrypted PKCS#8**, so they can be opened without this project.
 - **The exit codes have gaps** where the catalog and `doctor` will need them.
 - **No argument parser with macros.** `lexopt` has no dependencies, and there are few options.

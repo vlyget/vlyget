@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "description": "Installs and updates vlyth's Windows apps",
   "license": "MIT",
-  "homepage": "https://github.com/vlyth-exe/vlyget",
+  "homepage": "https://github.com/vlyget/vlyget",
   "files": [
     "vlyget.exe",
     "vlyget-launcher.exe",

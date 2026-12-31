@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
-repository = "https://github.com/vlyth-exe/vlyget"
+repository = "https://github.com/vlyget/vlyget"
 
 [workspace.dependencies]
 vlyget-core = { path = "crates/vlyget-core" }

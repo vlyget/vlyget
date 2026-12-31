@@ -17,12 +17,13 @@ have what's below.
 
 ## For each release
 
-Attach the `.vly` next to the `.exe`. The release workflow can't make it, because signing happens on your PC.
-`src/update.rs` ignores files it doesn't know, so older versions keep working.
+The release workflow makes the `.vly` and attaches it next to the `.exe`, once
+[signing on GitHub](publishing.md#letting-github-sign-an-app) is turned on. `src/update.rs` ignores files it doesn't
+know, so older versions keep working. Then add it to the catalog. The two have the same `.exe`, so the website can link
+to that with `vlyget-publish add … --exe …`.
 
-Pack the `driftglass.exe` that the workflow attached, and not one that you built yourself. Then the website can
-link to it with `vlyget-publish add … --exe …`, which needs the two to be the same file. `vlyget.json` has no version,
-so add `--version` with the one of the release.
+To make one yourself, pack the `driftglass.exe` that the workflow attached, and not one that you built. `vlyget.json`
+has no version, so add `--version` with the one of the release.
 
 ## Good to know
 

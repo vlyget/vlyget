@@ -13,6 +13,10 @@ use vlyget_core::envelope::{hex, unhex};
 use vlyget_core::trust::{Purpose, TrustedKey};
 use vlyget_core::{Error, Kind, Result};
 
+/// For a build on GitHub, where nobody can type. Only for package keys: the catalog decides what everyone gets, so
+/// signing that always needs a person.
+const PASSPHRASE_VARIABLE: &str = "VLYGET_PASSPHRASE";
+
 const SHORTEST_PASSPHRASE: usize = 12;
 
 #[derive(Serialize, Deserialize)]
@@ -56,7 +60,10 @@ impl Key {
             ));
         }
         let public = unhex(&file.public).ok_or_else(|| bad("is damaged"))?;
-        let passphrase = ask(&format!("Passphrase for {}: ", path.display()))?;
+        let passphrase = match std::env::var(PASSPHRASE_VARIABLE) {
+            Ok(passphrase) if purpose == Purpose::Package => passphrase,
+            _ => ask(&format!("Passphrase for {}: ", path.display()))?,
+        };
         let private = SigningKey::from_pkcs8_encrypted_pem(&file.private, passphrase.as_bytes())
             .map_err(|_| Error::failed("The passphrase is wrong, or the key file is damaged.", "Try again."))?;
         if private.verifying_key().to_bytes() != public {
