@@ -117,7 +117,7 @@ Small ones that were made while building. The newest are at the end.
 - **While this was built, Microsoft Defender blocked a command line** that had these install commands in it, as
   `ClickFix`. That's its name for pages that trick people into running a download. It didn't mind the script or typing the
   commands into PowerShell. The README says that antivirus can object, and what to do then.
-- **The workflow only runs by hand**, so that adding it doesn't run it.
+- **The check workflow runs for each pull request**, because those can come from anyone who wants an app in the catalog.
 
 ## Building
 
