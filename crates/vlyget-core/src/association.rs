@@ -44,7 +44,7 @@ pub fn register(places: &Places, txn: &mut Transaction) -> Result<()> {
         }
     }
     let extension = places.classes_key(EXTENSION);
-    if usual(places)?.is_none_or(|usual| usual == TYPE) {
+    if usual(places)? == State::Missing {
         txn.key(&extension, Some(&[("", Value::text(TYPE))]))?;
     }
     // This puts VlyGet in "Open with" in any case.
@@ -55,19 +55,20 @@ pub fn register(places: &Places, txn: &mut Transaction) -> Result<()> {
     Ok(())
 }
 
-/// What opens these files now: for this user, or else for everyone. One for everyone would be hidden by ours, so
-/// that counts too.
-fn usual(places: &Places) -> Result<Option<String>> {
+/// Whether these files are opened by our type: as this user's setting says, or else the one for everyone. One for
+/// everyone would be hidden by ours, so that counts too.
+fn usual(places: &Places) -> Result<State> {
     let what = || "read the type of .vly files".into();
-    if let Some(own) = registry::read(&places.classes_key(EXTENSION), "").doing(what)? {
+    match registry::read(&places.classes_key(EXTENSION), "").doing(what)? {
+        Some(own) if own == Value::text(TYPE) => return Ok(State::Good),
         // Even one that's empty or isn't text was put there by someone.
-        return Ok(Some(own.as_text().unwrap_or_default()));
-    }
-    if !places.is_real {
-        return Ok(None);
+        Some(_) => return Ok(State::Theirs),
+        None if !places.is_real => return Ok(State::Missing),
+        None => {}
     }
     let everyone = registry::read_from(Hive::Machine, &format!("Software\\Classes\\{EXTENSION}"), "").doing(what)?;
-    Ok(everyone.and_then(|usual| usual.as_text()).filter(|usual| !usual.is_empty()))
+    let is_free = everyone.and_then(|usual| usual.as_text()).is_none_or(|usual| usual.is_empty());
+    Ok(if is_free { State::Missing } else { State::Theirs })
 }
 
 /// For `doctor`.
@@ -83,12 +84,7 @@ pub fn examine(places: &Places) -> State {
             }
         }
     }
-    match usual(places) {
-        _ if !is_complete => State::Missing,
-        Ok(Some(usual)) if usual == TYPE => State::Good,
-        Ok(None) => State::Missing,
-        _ => State::Theirs,
-    }
+    if is_complete { usual(places).unwrap_or(State::Theirs) } else { State::Missing }
 }
 
 /// Takes away what `register` made, and leaves everything else.

@@ -689,10 +689,12 @@ fn the_type_of_vly_files() {
     assert_eq!(state(), Some(true));
     pc.vlyget.fix(&mut Silent).unwrap();
     assert!(registry::read(&others, "VlyGet.Package").unwrap().is_some() && read(".vly", "").unwrap() == "Other.File");
-    let odd = Value::number(1);
-    registry::write(&places.classes_key(".vly"), "", &odd).unwrap();
-    pc.vlyget.fix(&mut Silent).unwrap();
-    assert_eq!(registry::read(&places.classes_key(".vly"), "").unwrap(), Some(odd));
+    for odd in [Value::number(1), Value::text(""), Value::expanding("VlyGet.Package")] {
+        registry::write(&places.classes_key(".vly"), "", &odd).unwrap();
+        registry::delete_value(&others, "VlyGet.Package").unwrap();
+        pc.vlyget.fix(&mut Silent).unwrap();
+        assert_eq!(registry::read(&places.classes_key(".vly"), "").unwrap(), Some(odd));
+    }
     registry::delete_value(&places.classes_key(".vly"), "").unwrap();
     assert_eq!(state(), Some(true));
     pc.vlyget.fix(&mut Silent).unwrap();
