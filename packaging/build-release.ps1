@@ -14,6 +14,7 @@ function Invoke-Checked([string] $Program, [string[]] $Arguments) {
 
 $root = Split-Path $PSScriptRoot
 $dist = Join-Path $root 'dist'
+$flags = $env:RUSTFLAGS
 Push-Location $root
 try {
     $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
@@ -22,6 +23,9 @@ try {
     if (Test-Path -LiteralPath $dist) { throw "$dist already exists. Look at what's in it, and move it away." }
     New-Item -ItemType Directory -Path $dist | Out-Null
 
+    # Without the second one, the programs have the name of your Windows account in them. This replaces the flags in
+    # .cargo\config.toml, so the first one has to be here too.
+    $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=~"
     Invoke-Checked cargo @('build', '--release', '--workspace')
     $built = Join-Path $metadata.target_directory 'release'
     $package = Join-Path $dist "vlyget-$version.vly"
@@ -46,5 +50,6 @@ try {
     Write-Host "`nUpload these to the release v$version, so that they're at $BaseUrl"
     Get-ChildItem -LiteralPath $dist | ForEach-Object { Write-Host "  $($_.Name)" }
 } finally {
+    $env:RUSTFLAGS = $flags
     Pop-Location
 }

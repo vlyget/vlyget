@@ -67,9 +67,3 @@ VlyGet gets the new one with `vlyget self-update` or `vlyget update --all`.
 ## The website
 
 `vlyget-publish site --out site` makes it from the catalog. **You upload** what's in that folder.
-
-## Before the first release
-
-1. Make the repository `vlyget/vlyget` public. The catalog and the installer are downloaded from there.
-2. Release VlyGet itself, as above.
-3. Try the installer on a PC or a virtual machine with Smart App Control turned on, to know what people will see.
