@@ -2,11 +2,11 @@
 //!
 //! It's a dialog with a part that can scroll, and the buttons below it. Every change of page makes them again.
 
-use crate::color::{Rgb, Theme, mix};
+use crate::color::{Rgb, Theme, mix, shade, text_on};
 use crate::page::{self, Action, Block, Button, Page};
 use crate::picture::Picture;
 use crate::worker::{Job, News, Subject, Worker};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::sync::Arc;
 use vlyget_core::header::accent_color;
@@ -37,6 +37,8 @@ const BUTTON: (i32, i32) = (92, 32);
 
 /// The worker has news.
 const WM_NEWS: u32 = WM_APP + 1;
+/// Something changed while the page was being made, so it has to be made again.
+const WM_BUILD: u32 = WM_APP + 2;
 /// The first button. The others follow.
 const FIRST_BUTTON: usize = 100;
 // For text: & is an ordinary letter, and it wraps in the same way as when it's measured.
@@ -97,6 +99,7 @@ enum Mark {
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static IS_BUILDING: Cell<bool> = const { Cell::new(false) };
     static PAINT: RefCell<Option<Paint>> = const { RefCell::new(None) };
 }
 
@@ -134,7 +137,7 @@ pub fn run(vlyget: VlyGet, path: &Path) -> Result<()> {
         for (size, metric) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
             let pixels = GetSystemMetricsForDpi(metric, dpi_of(window));
             let id = PCWSTR(std::ptr::without_provenance(1));
-            if let Ok(icon) = LoadImageW(Some(instance), id, IMAGE_ICON, pixels, pixels, LR_DEFAULTCOLOR) {
+            if let Ok(icon) = LoadImageW(Some(instance), id, IMAGE_ICON, pixels, pixels, LR_SHARED) {
                 SendMessageW(window, WM_SETICON, Some(WPARAM(size as usize)), Some(LPARAM(icon.0 as isize)));
             }
         }
@@ -145,7 +148,6 @@ pub fn run(vlyget: VlyGet, path: &Path) -> Result<()> {
         });
         let file = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
         let opened = vlyget.open(path);
-        let is_open = opened.is_ok();
         APP.set(Some(App {
             vlyget,
             subject: None,
@@ -160,15 +162,11 @@ pub fn run(vlyget: VlyGet, path: &Path) -> Result<()> {
         }));
         match opened {
             Ok(package) => take(window, Subject::File(package)),
-            Err(error) => refuse(window, &error),
+            Err(error) => refuse(window, |file| page::refused(file, &error)),
         }
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
         app(|app| app.is_shown = true);
-        if is_open {
-            app(|app| app.worker.give(app.subject.as_ref().expect("it was just taken"), Job::Check));
-        }
-
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             if message.message == WM_KEYDOWN && scroll_with_key(message.wParam.0 as u16) {
@@ -195,6 +193,12 @@ fn take(window: HWND, subject: Subject) {
         app.banner = banner;
     });
     look_again(window);
+    // The window is there already while this happens.
+    app(|app| {
+        if let Some(subject) = &app.subject {
+            app.worker.give(subject, Job::Check);
+        }
+    });
 }
 
 fn package_page() -> Option<Page> {
@@ -211,13 +215,13 @@ fn look_again(window: HWND) {
     }
 }
 
-fn refuse(window: HWND, error: &Error) {
+fn refuse(window: HWND, page: impl FnOnce(&str) -> Page) {
     let page = app(|app| {
         // Nothing from it can be trusted now, so nothing of it stays on the screen.
         app.subject = None;
         app.icon = None;
         app.banner = None;
-        page::refused(&app.file, error)
+        page(&app.file)
     });
     if let Some(page) = page {
         show(window, page, Mode::Over);
@@ -337,10 +341,10 @@ fn fail(window: HWND, error: &Error) {
 
 fn hear(window: HWND, news: News) {
     match news {
-        News::Damaged(error) => {
+        News::Damaged => {
             // If it was already being installed, that found the same and undid everything.
             if app(|app| app.subject.is_some()) == Some(true) {
-                refuse(window, &error);
+                refuse(window, page::damaged);
             }
         }
         News::Step(step) => set_step(window, &step),
@@ -585,7 +589,14 @@ impl Layout {
 }
 
 fn build(window: HWND) {
-    if let Err(error) = try_build(window) {
+    // Moving the window to a screen with another scale asks for a new page while this one isn't done.
+    if IS_BUILDING.replace(true) {
+        let _ = unsafe { PostMessageW(Some(window), WM_BUILD, WPARAM(0), LPARAM(0)) };
+        return;
+    }
+    let result = try_build(window);
+    IS_BUILDING.set(false);
+    if let Err(error) = result {
         // Without a page there's nothing to press, so this can only end.
         let text = HSTRING::from(format!("The window can't be shown: {}", error.message()));
         unsafe {
@@ -1014,10 +1025,11 @@ impl Paint {
         };
         if has(CDIS_DISABLED) {
             (inside, line, on) = (mix(inside, theme.footer, 0.6), theme.line, mix(on, theme.footer, 0.5));
-        } else if has(CDIS_SELECTED) {
-            inside = mix(inside, theme.footer, 0.25);
-        } else if has(CDIS_HOT) {
-            inside = mix(inside, theme.footer, 0.12);
+        } else if has(CDIS_SELECTED) || has(CDIS_HOT) {
+            inside = shade(inside, theme.footer, has(CDIS_SELECTED));
+            if !self.is_plain {
+                on = text_on(inside);
+            }
         }
         unsafe {
             let mut area = info.rc;
@@ -1068,6 +1080,10 @@ unsafe extern "system" fn dialog(window: HWND, message: u32, w: WPARAM, l: LPARA
             }
             1
         }
+        WM_BUILD => {
+            build(window);
+            1
+        }
         WM_NOTIFY => {
             let header = unsafe { &*(l.0 as *const NMHDR) };
             if header.code == NM_CUSTOMDRAW && header.idFrom >= FIRST_BUTTON {
@@ -1115,9 +1131,11 @@ unsafe extern "system" fn dialog(window: HWND, message: u32, w: WPARAM, l: LPARA
         }
         WM_DPICHANGED => {
             let area = unsafe { &*(l.0 as *const RECT) };
-            let _ = unsafe {
-                SetWindowPos(window, None, area.left, area.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
-            };
+            // While it's being made, it's just been put where it belongs.
+            if !IS_BUILDING.get() {
+                let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+                let _ = unsafe { SetWindowPos(window, None, area.left, area.top, 0, 0, how) };
+            }
             build(window);
             1
         }

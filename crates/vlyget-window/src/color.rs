@@ -88,6 +88,11 @@ pub fn mix(a: Rgb, b: Rgb, part_of_b: f64) -> Rgb {
     std::array::from_fn(|i| (f64::from(a[i]) + (f64::from(b[i]) - f64::from(a[i])) * part_of_b).round() as u8)
 }
 
+/// While the mouse is on a button, or presses it.
+pub fn shade(color: Rgb, behind: Rgb, is_pressed: bool) -> Rgb {
+    mix(color, behind, if is_pressed { 0.25 } else { 0.12 })
+}
+
 /// Changed as little as needed to stand out from what's behind it.
 fn visible_on(color: Rgb, behind: Rgb, is_dark: bool) -> Rgb {
     let towards = if is_dark { WHITE } else { BLACK };
@@ -107,6 +112,10 @@ mod tests {
                 let theme = Theme::new(is_dark, Some(accent));
                 assert!(contrast(theme.main, theme.on_main) >= 4.5, "{accent:?} {theme:?}");
                 assert!(contrast(theme.main, theme.footer) >= 3.0, "{accent:?} {theme:?}");
+                for is_pressed in [false, true] {
+                    let shade = shade(theme.main, theme.footer, is_pressed);
+                    assert!(contrast(shade, text_on(shade)) >= 4.5, "{accent:?}");
+                }
             }
         }
     }

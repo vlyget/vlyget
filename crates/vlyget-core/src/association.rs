@@ -38,9 +38,18 @@ pub fn register(places: &Places, txn: &mut Transaction) -> Result<()> {
         txn.key(&key, Some(&values))?;
     }
     let extension = places.classes_key(EXTENSION);
-    // Another program may have made itself the usual one for these files.
-    let usual = registry::read(&extension, "").doing(|| "read the type of .vly files".into())?;
-    if usual.is_none_or(|usual| usual.as_text().is_none_or(|text| text.is_empty())) {
+    // Another program may have made itself the usual one for these files, for this user or for everyone. One for
+    // everyone would be hidden by ours.
+    let mut usual = vec![registry::read(&extension, "")];
+    if places.is_real {
+        usual.push(registry::read_from(Hive::Machine, &format!("Software\\Classes\\{EXTENSION}"), ""));
+    }
+    let mut is_free = true;
+    for usual in usual {
+        let usual = usual.doing(|| "read the type of .vly files".into())?.and_then(|usual| usual.as_text());
+        is_free &= usual.is_none_or(|usual| usual.is_empty() || usual == TYPE);
+    }
+    if is_free {
         txn.key(&extension, Some(&[("", Value::text(TYPE))]))?;
     }
     // This puts VlyGet in "Open with" in any case.
@@ -49,29 +58,36 @@ pub fn register(places: &Places, txn: &mut Transaction) -> Result<()> {
 
 /// Takes away what `register` made, and leaves everything else.
 pub fn unregister(places: &Places, txn: &mut Transaction) -> Result<()> {
-    let is_ours = |key: &str, values: &[(&str, Value)]| {
-        values.iter().all(|(name, value)| registry::read(key, name).ok().flatten().as_ref() == Some(value))
-    };
-    if type_keys(places).iter().all(|(key, values)| is_ours(key, values)) {
-        // From the inside out, because each step can only put back the values of one key.
-        for (key, _) in type_keys(places).iter().rev() {
-            txn.key(key, None)?;
-        }
-    } else {
-        txn.observer.warn("How .vly files are opened was changed by something else, so it was left alone.");
-    }
     let extension = places.classes_key(EXTENSION);
     let others = format!("{extension}\\OpenWithProgids");
+    let mut is_changed = false;
+    // From the inside out, so that each key is empty by the time it's looked at.
+    for (key, values) in type_keys(places).into_iter().rev() {
+        for (name, value) in values {
+            let found = registry::read(&key, name).ok().flatten();
+            is_changed |= found.as_ref().is_some_and(|found| *found != value);
+            if found == Some(value) {
+                txn.value(&key, name, None)?;
+            }
+        }
+        remove_if_empty(txn, &key)?;
+        if key.ends_with("\\open") {
+            remove_if_empty(txn, key.trim_end_matches("\\open"))?;
+        }
+    }
+    if is_changed {
+        txn.observer.warn("How .vly files are opened was changed by something else, so that was left alone.");
+    }
     txn.value(&others, TYPE, None)?;
     if registry::read(&extension, "").ok().flatten() == Some(Value::text(TYPE)) {
         txn.value(&extension, "", None)?;
     }
-    for key in [others, extension] {
-        let is_empty = registry::values(&key).is_ok_and(|values| values.is_some_and(|values| values.is_empty()))
-            && registry::subkeys(Hive::User, &key).is_ok_and(|keys| keys.is_empty());
-        if is_empty {
-            txn.key(&key, None)?;
-        }
-    }
-    Ok(())
+    remove_if_empty(txn, &others)?;
+    remove_if_empty(txn, &extension)
+}
+
+fn remove_if_empty(txn: &mut Transaction, key: &str) -> Result<()> {
+    let is_empty = registry::values(key).is_ok_and(|values| values.is_some_and(|values| values.is_empty()))
+        && registry::subkeys(Hive::User, key).is_ok_and(|keys| keys.is_empty());
+    if is_empty { txn.key(key, None) } else { Ok(()) }
 }

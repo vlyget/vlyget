@@ -681,8 +681,12 @@ fn the_type_of_vly_files() {
     install(V1);
     let command = places.classes_key("VlyGet.Package\\shell\\open\\command");
     registry::write(&command, "", &Value::text("other.exe")).unwrap();
+    let print = places.classes_key("VlyGet.Package\\shell\\print");
+    registry::write(&print, "", &Value::text("theirs")).unwrap();
     let mut watch = Watch::default();
     uninstall(&mut watch);
+    assert_eq!(read("VlyGet.Package\\shell\\print", "").unwrap(), "theirs");
+    assert!(read("VlyGet.Package\\DefaultIcon", "").is_none() && read("VlyGet.Package", "").is_none());
     assert!(watch.warnings.iter().any(|warning| warning.contains(".vly files")), "{:?}", watch.warnings);
     assert_eq!(read("VlyGet.Package\\shell\\open\\command", "").unwrap(), "other.exe");
 }

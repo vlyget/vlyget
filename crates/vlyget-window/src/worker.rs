@@ -36,7 +36,7 @@ pub enum Job {
 }
 
 pub enum News {
-    Damaged(Error),
+    Damaged,
     Step(String),
     /// In percent.
     Progress(u32),
@@ -97,13 +97,13 @@ impl Worker {
                 let package = subject.package();
                 match job {
                     Job::Check => {
-                        if let Err(error) = package.check() {
-                            tell(News::Damaged(error));
+                        if package.check().is_err() {
+                            tell(News::Damaged);
                         }
                     }
                     Job::Install(options) => tell(match vlyget.install(package, options, &mut watch) {
                         Ok(installed) => News::Installed(installed, watch.warnings),
-                        Err(error) if error.kind == Kind::Untrusted => News::Damaged(error),
+                        Err(error) if error.kind == Kind::Untrusted => News::Damaged,
                         Err(error) => News::Failed(error),
                     }),
                     Job::Get(version) => {

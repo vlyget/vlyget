@@ -103,7 +103,7 @@ fn fill(page: &mut Page, header: &Header, look: &Look, status: Option<&Status>) 
         page.blocks =
             vec![note("This version was withdrawn", sentence(reason)), Block::Text("It can't be installed.".into())];
         page.buttons = match instead {
-            Some(instead) if installed == Some(*instead) => {
+            Some(instead) if installed == Some(*instead) && !look.is_damaged => {
                 page.blocks.push(Block::Text(format!("You already have {instead}, which is good.")));
                 vec![close(), open()]
             }
@@ -271,6 +271,11 @@ pub fn done(header: &Header, signed_by: &str, reopened: bool, warnings: &[String
     Page { blocks, buttons, ..start(header, signed_by, format!("Version {}", header.version)) }
 }
 
+/// For a package that's signed, but has a damaged file in it.
+pub fn damaged(file: &str) -> Page {
+    refused(file, &Error::untrusted("A file in this package is damaged."))
+}
+
 /// For a file that isn't trusted or is damaged. Nothing that the file says about itself is shown.
 pub fn refused(file: &str, error: &Error) -> Page {
     let is_untrusted = error.kind == Kind::Untrusted;
@@ -412,6 +417,8 @@ mod tests {
         assert_eq!(pc.buttons(V1), (labels(&["Keep 2.0.0", "Go back to 1.0.0"]), Action::Install(OLDER)));
         pc.catalog(&[(V1, Some("Too")), (V2, None)]);
         assert_eq!(pc.buttons(V1), (labels(&["Close", "Open"]), Action::Open));
+        std::fs::write(pc.vlyget.places.current("app").join("app.exe"), "damaged").unwrap();
+        assert_eq!(pc.buttons(V1), (labels(&["Close", "Get 2.0.0"]), Action::Get(V2)));
     }
 
     #[test]

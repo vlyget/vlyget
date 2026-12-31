@@ -76,6 +76,8 @@ Small ones that were made while building. The newest are at the end.
 - **Someone who has a withdrawn version** and opens an older good one gets "Go back" as the main button, not "Keep".
 - **An app that VlyGet didn't install**: the main button opens Windows' installed apps, to remove it there. Installing
   a second copy is the other button. When someone comes back to the window, it looks again.
+- **After an update that opened the app again, there's only "Close".** "Open" would start a second copy of it.
+- **The "already installed" page is short**, as in the mockup that was approved.
 - **It never ends an app by force.** That's only in the terminal, with `--force`.
 - **While something happens, no button has the focus**, so a second Enter doesn't cancel it.
 - **The accent colour** is made lighter or darker until the button stands out (contrast of 3) and its text can be read
@@ -86,7 +88,7 @@ Small ones that were made while building. The newest are at the end.
 
 - **It comes with VlyGet's own package**, so installing, updating and removing it is one transaction like
   everything else, and `vlyget uninstall vlyget` takes it away again.
-- **If another program is already the usual one for `.vly`, that stays.** VlyGet is then only in "Open with". What someone
+- **If another program is already the usual one for `.vly`, for this user or for everyone, that stays.** VlyGet is then only in "Open with". What someone
   chose in Windows itself is stored in another place, which VlyGet never touches.
 
 ## Building
