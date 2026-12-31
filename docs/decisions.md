@@ -44,8 +44,9 @@ Small ones that were made while building. The newest are at the end.
 
 - **It's a signed file, `catalog.vlycat`**, and not a `.json` with a separate signature. Two files could be out of
   step for a moment while they're uploaded.
-- **Its address is built in**: `https://raw.githubusercontent.com/vlyth-exe/vlyget/master/catalog/catalog.vlycat`. That
-  only works once that repository is public. **Decide this before the first release**, because every VlyGet keeps asking there.
+- **Its address is built in**: `https://raw.githubusercontent.com/vlyth-exe/vlyget/master/catalog/catalog.vlycat`. The
+  maintainer chose this. The `vlyget` repository **has to be made public before the first release**, because every
+  VlyGet keeps asking there.
 - **6 hours** is how old the saved catalog can be before it's fetched again.
 - **It's good for 90 days** unless `--days` says otherwise. So it has to be signed again about every two months.
 - **Installing something that's already there is fine by name**, so that a script for a new PC can run twice. With a
