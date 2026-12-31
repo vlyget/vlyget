@@ -9,9 +9,9 @@ use windows::Win32::UI::Shell::{
 use windows::core::GUID;
 
 /// Where the signed catalog is published.
-pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/vlyth-exe/vlyget/master/catalog/catalog.vlycat";
+pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/vlyget/vlyget/master/catalog/catalog.vlycat";
 /// The installer of the newest version.
-pub const INSTALLER_URL: &str = "https://github.com/vlyth-exe/vlyget/releases/latest/download/install.ps1";
+pub const INSTALLER_URL: &str = "https://github.com/vlyget/vlyget/releases/latest/download/install.ps1";
 /// Whether this was built for tests, and so trusts the test keys.
 pub const IS_FOR_TESTS: bool = cfg!(feature = "test-hooks");
 /// VlyGet is a package too.

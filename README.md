@@ -14,7 +14,7 @@ needs administrator access. An app comes as one signed `.vly` file, which also i
 VlyGet is for Windows 11 on an ordinary (x64) PC. Open PowerShell and run:
 
 ```powershell
-irm https://github.com/vlyth-exe/vlyget/releases/latest/download/install.ps1 | iex
+irm https://github.com/vlyget/vlyget/releases/latest/download/install.ps1 | iex
 ```
 
 It downloads VlyGet, checks that it's the right file, and installs it for your account. It also adds `vlyget` to your
@@ -24,7 +24,7 @@ PATH, and opens `.vly` files with it unless you chose another program for them. 
 To install apps straight away, add their names:
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/vlyth-exe/vlyget/releases/latest/download/install.ps1))) driftglass
+& ([scriptblock]::Create((irm https://github.com/vlyget/vlyget/releases/latest/download/install.ps1))) driftglass
 ```
 
 ## Use

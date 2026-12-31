@@ -80,6 +80,25 @@ fn from_a_key_to_a_package() {
 }
 
 #[test]
+fn a_build_can_sign_packages_but_not_the_catalog() {
+    let folder = Folder::new("build");
+    app(&folder, "1.2.3");
+    for kind in ["package", "catalog"] {
+        good(&folder, &["keygen", "--kind", kind, "--out", kind]);
+    }
+    let run = |arguments: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vlyget-publish"));
+        command.current_dir(&*folder).env_remove("VLYGET_TEST_PASSPHRASE").env("VLYGET_TEST_ANSWER", "yes");
+        command.env("VLYGET_PASSPHRASE", PASSPHRASE).stdin(std::process::Stdio::null()).args(arguments);
+        command.output().unwrap()
+    };
+    let output = run(&["pack", "the app ü", "--key", "package.vlykey"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let output = run(&["sign-catalog", "--key", "catalog.vlykey", "--serial", "1"]);
+    assert_eq!(output.status.code(), Some(Kind::NeedsAnswer.exit_code()), "{}", text(&output.stderr));
+}
+
+#[test]
 fn keys_are_careful() {
     let folder = Folder::new("keys");
     app(&folder, "1.2.3");
