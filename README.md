@@ -5,9 +5,6 @@
 A small package manager for Windows apps on GitHub. It finds, installs, updates and removes them, and never needs
 administrator access. Apps from its catalog can be installed by name, and any other one by the address of its repository.
 
-> [!NOTE]
-> There's no release yet. Before the first one, this repository has to be made public. [What's left to do](docs/publishing.md#before-the-first-release)
-
 ## Install
 
 VlyGet is for Windows 11 on an ordinary (x64) PC. Open PowerShell and run:
