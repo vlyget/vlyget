@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The signed header of a .vly package",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "version",
+    "description",
+    "license",
+    "homepage",
+    "files",
+    "run",
+    "arch",
+    "minWindows"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Also the name of the shortcut, so it can't have characters like : or ?."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "homepage": {
+      "type": "string",
+      "pattern": "^https://",
+      "maxLength": 500
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "size",
+          "packed",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 150,
+            "description": "Relative, with / between its parts. No .., drive letters, streams or names that Windows reserves."
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1073741824,
+            "description": "In bytes, unpacked."
+          },
+          "packed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1073741824,
+            "description": "In bytes, as it is in the package."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Of the unpacked file."
+          }
+        }
+      }
+    },
+    "run": {
+      "type": "string",
+      "pattern": "\\.[eE][xX][eE]$",
+      "description": "The program that the shortcut starts. One of the files."
+    },
+    "arch": {
+      "enum": [
+        "x64",
+        "arm64"
+      ]
+    },
+    "minWindows": {
+      "type": "string",
+      "pattern": "^(10|11|10\\.0\\.[0-9]{5})$"
+    },
+    "shortcut": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether to add it to the Start menu."
+    },
+    "updates": {
+      "enum": [
+        "vlyget",
+        "self"
+      ],
+      "default": "vlyget",
+      "description": "self if the app can also replace its own files. See docs/self-updating-apps.md."
+    },
+    "beforeUninstall": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "description": "Arguments for run, before the app is removed."
+    },
+    "helperArgs": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "description": "The first argument of processes that only help the app. If only those run, the app isn't opened again after an update."
+    },
+    "dataFolders": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "pattern": "^%(APPDATA|LOCALAPPDATA)%[\\\\/]."
+      },
+      "description": "Where the app keeps settings. Only uninstall --purge deletes them."
+    },
+    "changes": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "description": "What the app changes, in the developer's words. VlyGet doesn't verify it."
+    },
+    "look": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A square PNG. In a package it's .vlyget/icon.png."
+        },
+        "accent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "banner": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A PNG. In a package it's .vlyget/banner.png."
+        }
+      }
+    },
+    "setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "type": "object",
+          "maxProperties": 20,
+          "propertyNames": {
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "\\.[eE][xX][eE]$"
+          },
+          "description": "Terminal commands, each with the program that it runs."
+        }
+      },
+      "$comment": "environment, fileTypes, links and startAtLogin are reserved. They're refused with \"not supported yet\"."
+    }
+  }
+}

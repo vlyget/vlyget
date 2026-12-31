@@ -1,5 +1,62 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# vlyget
+# VlyGet
 
-Created in [T3 Code](https://t3.codes).
+A small package manager for vlyth's own Windows apps. An app comes as one signed `.vly` file, which
+also installs without internet. It never needs administrator access.
+
+> [!NOTE]
+> This is being built in stages. So far there are packages: making and signing them, and installing,
+> updating, going back and removing in the terminal. The catalog, the install window and an installer for
+> VlyGet itself come next.
+
+```powershell
+vlyget inspect driftglass-0.6.0.vly   # who signed it, and what it would do
+vlyget install driftglass-0.6.0.vly
+vlyget list
+vlyget rollback driftglass            # back to the version before
+vlyget uninstall driftglass           # keeps its settings
+```
+
+[All commands, exit codes and JSON](docs/commands.md)
+
+## What a signature means
+
+VlyGet only installs packages signed with a key that's built into it. That shows a package is from vlyth and
+that nobody changed it. It doesn't show that an app is free of mistakes.
+
+**This isn't Windows code signing.** The apps themselves usually don't have a certificate that Windows knows,
+so SmartScreen, Smart App Control or antivirus can still warn about an app or block it. VlyGet doesn't
+get around them, and never turns them off or adds exceptions.
+
+## Documents
+
+- [The `.vly` format](docs/format.md), with JSON Schemas for [the header](docs/schema/header.schema.json) and
+  [`vlyget.json`](docs/schema/vlyget.schema.json)
+- [Apps that update themselves](docs/self-updating-apps.md)
+- [Keys: creating, backing up, and what to do if one is lost or stolen](docs/keys.md)
+- [Decisions](docs/decisions.md)
+- [Changes that Driftglass needs](docs/driftglass-changes.md)
+
+## Development
+
+You need [Rust](https://rustup.rs) 1.88 or newer and the "Desktop development with C++" part of the
+[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
+
+```powershell
+cargo test --workspace      # only uses temporary folders and a test registry key
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release
+```
+
+| Crate | What it is |
+|---|---|
+| `vlyget-core` | All the logic. It never prints anything |
+| `vlyget-cli` | `vlyget.exe`, and the launcher for terminal commands of apps |
+| `vlyget-publish` | For the developer: creates keys, and signs packages. It never uploads anything |
+
+A build only installs something once there are keys in `crates/vlyget-core/trusted-keys.txt`. See [Keys](docs/keys.md).
+
+## License
+
+[MIT](LICENSE)
