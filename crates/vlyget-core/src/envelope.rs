@@ -1,112 +1,58 @@
-//! What a package and the catalog have in common: a signed piece of JSON.
+//! How a package starts: a piece of JSON with its own checksum. See docs/format.md.
 //!
-//! See docs/format.md. The signature is checked over the exact bytes before anything looks at the
-//! JSON. What kind of file it is comes first and is signed too, so that one can't pass for the other.
+//! The checksum finds damage. It doesn't say who made the file, because anyone can make one.
 
 use crate::error::{Error, Result};
-use crate::trust::{Purpose, Trust, TrustedKey};
-use ed25519_dalek::{Signature, VerifyingKey};
+use sha2::{Digest, Sha256};
 use std::io::{ErrorKind, Read};
 
+pub const MAGIC: &[u8; 6] = b"VLYPKG";
 pub const FORMAT: u16 = 1;
-/// Magic, format version, key ID and length.
-pub const START: usize = 6 + 2 + 8 + 4;
-pub const SIGNATURE: usize = 64;
+/// Magic, format version, length and SHA-256.
+pub const START: usize = 6 + 2 + 4 + 32;
 /// Of the JSON.
-pub const LARGEST_PACKAGE_HEADER: usize = 1 << 20;
-pub const LARGEST_CATALOG: usize = 4 << 20;
+pub const LARGEST_HEADER: usize = 1 << 20;
 
-impl Purpose {
-    pub fn magic(self) -> &'static [u8; 6] {
-        match self {
-            Purpose::Package => b"VLYPKG",
-            Purpose::Catalog => b"VLYCAT",
-        }
+/// The JSON, and how many bytes all of this took.
+pub fn open(from: &mut impl Read) -> Result<(Vec<u8>, u64)> {
+    let mut start = [0; START];
+    fill(from, &mut start)?;
+    if start[..6] != MAGIC[..] {
+        return Err(Error::damaged("This isn't a VlyGet package."));
     }
-    fn largest(self) -> usize {
-        match self {
-            Purpose::Package => LARGEST_PACKAGE_HEADER,
-            Purpose::Catalog => LARGEST_CATALOG,
-        }
-    }
-    fn a_name(self) -> &'static str {
-        match self {
-            Purpose::Package => "a VlyGet package",
-            Purpose::Catalog => "a VlyGet catalog",
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct Opened<'a> {
-    pub json: Vec<u8>,
-    pub key: &'a TrustedKey,
-    /// How many bytes this took. What comes after isn't covered by the signature.
-    pub length: u64,
-}
-
-/// Reads the signed part. It's an error unless the signature is right and from a key for this purpose.
-pub fn open<'a>(from: &mut impl Read, purpose: Purpose, trust: &'a Trust) -> Result<Opened<'a>> {
-    let mut signed = vec![0; START];
-    fill(from, &mut signed, purpose)?;
-    if signed[..6] != purpose.magic()[..] {
-        return Err(Error::untrusted(format!("This isn't {}.", purpose.a_name())));
-    }
-    let format = u16::from_le_bytes([signed[6], signed[7]]);
+    let format = u16::from_le_bytes([start[6], start[7]]);
     if format != FORMAT {
         return Err(Error {
             next: "It needs a newer VlyGet.".into(),
-            ..Error::untrusted(format!("This file has format version {format}, which this VlyGet doesn't know."))
+            ..Error::damaged(format!("This file has format version {format}, which this VlyGet doesn't know."))
         });
     }
-    let id: [u8; 8] = signed[8..16].try_into().expect("that's 8 bytes");
-    let length = u32::from_le_bytes(signed[16..20].try_into().expect("that's 4 bytes")) as usize;
-    if length == 0 || length > purpose.largest() {
-        return Err(Error::untrusted("This file is damaged: its header has an impossible size."));
+    let length = u32::from_le_bytes(start[8..12].try_into().expect("that's 4 bytes")) as usize;
+    if length == 0 || length > LARGEST_HEADER {
+        return Err(Error::damaged("This file is damaged: its header has an impossible size."));
     }
-    let Some(key) = trust.find(purpose, id) else {
-        return Err(Error::untrusted(format!(
-            "This file isn't signed with a key that VlyGet trusts for {}. It says its key is {}.",
-            purpose.a_name(),
-            hex(&id)
-        )));
-    };
-    signed.resize(START + length, 0);
-    fill(from, &mut signed[START..], purpose)?;
-    let mut signature = [0; SIGNATURE];
-    fill(from, &mut signature, purpose)?;
-
-    // Strict, so that there's only one valid signature for each file and key.
-    let is_signed = VerifyingKey::from_bytes(&key.public)
-        .is_ok_and(|public| public.verify_strict(&signed, &Signature::from_bytes(&signature)).is_ok());
-    if !is_signed {
-        return Err(Error::untrusted(
-            "The signature is wrong. This file is damaged or was changed after it was signed.",
-        ));
+    let mut json = vec![0; length];
+    fill(from, &mut json)?;
+    if Sha256::digest(&json)[..] != start[12..] {
+        return Err(Error::damaged("This file is damaged: its header isn't what it was when it was made."));
     }
-    let json = signed.split_off(START);
-    Ok(Opened { json, key, length: (START + length + SIGNATURE) as u64 })
+    Ok((json, (START + length) as u64))
 }
 
-fn fill(from: &mut impl Read, into: &mut [u8], purpose: Purpose) -> Result<()> {
+fn fill(from: &mut impl Read, into: &mut [u8]) -> Result<()> {
     from.read_exact(into).map_err(|error| match error.kind() {
-        ErrorKind::UnexpectedEof => {
-            Error::untrusted(format!("This isn't {}, or its end is missing.", purpose.a_name()))
-        }
+        ErrorKind::UnexpectedEof => Error::damaged("This isn't a VlyGet package, or its end is missing."),
         _ => Error::failed(format!("Could not read the file: {error}"), "Try again."),
     })
 }
 
-/// Makes the signed part. `sign` gets the exact bytes to sign.
-pub fn seal(purpose: Purpose, public: &[u8; 32], json: &[u8], sign: impl FnOnce(&[u8]) -> [u8; 64]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(START + json.len() + SIGNATURE);
-    bytes.extend_from_slice(purpose.magic());
+pub fn seal(json: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(START + json.len());
+    bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&FORMAT.to_le_bytes());
-    bytes.extend_from_slice(&crate::trust::key_id(public));
     bytes.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&Sha256::digest(json));
     bytes.extend_from_slice(json);
-    let signature = sign(&bytes);
-    bytes.extend_from_slice(&signature);
     bytes
 }
 

@@ -8,17 +8,15 @@ use crate::places::{OWN_ID, Places};
 use crate::record::{App, Lock, Record, not_installed};
 use crate::setup::windows_path;
 use crate::transaction;
-use crate::trust::Trust;
 use crate::version::Version;
 use crate::windows::{process, system};
 use std::path::Path;
 use std::time::Duration;
 
-/// The start of everything: where things are, and whom to trust.
+/// The start of everything: where things are.
 #[derive(Debug, Clone)]
 pub struct VlyGet {
     pub places: Places,
-    pub trust: Trust,
     /// How long an app gets to close.
     pub close_time: Duration,
 }
@@ -61,7 +59,7 @@ impl Status {
 
 impl VlyGet {
     pub fn new(places: Places) -> Self {
-        Self { places, trust: Trust::built_in(), close_time: Duration::from_secs(15) }
+        Self { places, close_time: Duration::from_secs(15) }
     }
 
     /// Puts right what an interrupted VlyGet left, if there's anything. For before looking at what to change.
@@ -73,9 +71,8 @@ impl VlyGet {
         transaction::recover(&self.places, observer)
     }
 
-    /// Checks who signed it before anything in it is used.
     pub fn open(&self, path: &Path) -> Result<Package> {
-        Package::open(path, &self.trust)
+        Package::open(path)
     }
 
     pub fn list(&self) -> Result<Vec<Status>> {
@@ -108,7 +105,8 @@ impl VlyGet {
         let is_running = id != OWN_ID && !process::inside(&self.places.app(id)).is_empty();
         let advice = Advice::NotListed;
         let mut status = Status { id: id.into(), app, actual, is_running, advice };
-        status.advice = self.advice(id, status.version().unwrap_or(status.app.active.version));
+        status.advice =
+            self.advice(id, status.app.active.source.as_ref(), status.version().unwrap_or(status.app.active.version));
         status
     }
 

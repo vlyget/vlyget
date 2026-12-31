@@ -1,9 +1,9 @@
 :root {
   color-scheme: light dark;
-  --text: #1b1a1f; --soft: #5f5c68; --page: #f7f6f9; --card: #ffffff; --line: #dfdce5; --link: #0067a8; --warn: #9a3412;
+  --text: #1b1a1f; --soft: #5f5c68; --page: #f7f6f9; --card: #ffffff; --line: #dfdce5; --link: #0067a8;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --text: #f1eff5; --soft: #aaa6b5; --page: #17161a; --card: #222026; --line: #38353f; --link: #6cc1f5; --warn: #fdba74; }
+  :root { --text: #f1eff5; --soft: #aaa6b5; --page: #17161a; --card: #222026; --line: #38353f; --link: #6cc1f5; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
@@ -26,12 +26,3 @@ p { margin: 0 0 12px; }
 .top .icon { width: 72px; height: 72px; border-radius: 16px; }
 pre { margin: 0 0 12px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 14px; }
-.hash { overflow-wrap: anywhere; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0; }
-dt { color: var(--soft); }
-dd { margin: 0; min-width: 0; }
-.scroll { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; }
-th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { color: var(--soft); font-weight: 400; }
-.warn { color: var(--warn); font-weight: 600; }

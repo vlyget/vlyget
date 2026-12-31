@@ -1,31 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "The signed catalog of VlyGet",
+  "title": "The catalog of VlyGet, catalog.json",
   "$comment": "Unknown fields are allowed, so that older versions keep working when something is added.",
   "type": "object",
   "required": [
     "schema",
-    "serial",
-    "created",
-    "expires",
     "apps"
   ],
   "properties": {
     "schema": {
       "const": 1
-    },
-    "serial": {
-      "type": "integer",
-      "minimum": 1,
-      "description": "Higher than in every catalog before."
-    },
-    "created": {
-      "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
-    },
-    "expires": {
-      "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
     },
     "apps": {
       "type": "array",
@@ -35,138 +19,54 @@
           "id",
           "name",
           "description",
-          "homepage",
-          "license",
-          "latest",
-          "versions"
+          "repo"
         ],
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$"
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$",
+            "description": "The same as in the app's vlyget.json."
           },
           "name": {
             "type": "string",
+            "minLength": 1,
             "maxLength": 64
           },
           "description": {
             "type": "string",
+            "minLength": 1,
             "maxLength": 300
           },
-          "homepage": {
+          "repo": {
             "type": "string",
-            "pattern": "^https://",
-            "maxLength": 500
-          },
-          "license": {
-            "type": "string",
-            "maxLength": 64
+            "pattern": "^https://github\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+$",
+            "description": "Its releases have the packages. No two apps can have the same one."
           },
           "keywords": {
             "type": "array",
             "items": {
               "type": "string",
+              "minLength": 1,
               "maxLength": 40
             }
           },
-          "changes": {
-            "type": "array",
-            "items": {
+          "blocked": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Why nobody should have this app. Missing if it's fine."
+          },
+          "blockedVersions": {
+            "type": "object",
+            "description": "Versions that nobody should install, each with the reason.",
+            "propertyNames": {
+              "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+            },
+            "additionalProperties": {
               "type": "string",
+              "minLength": 1,
               "maxLength": 200
-            },
-            "description": "From the newest package, for the website."
-          },
-          "accent": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "pattern": "^#[0-9a-fA-F]{6}$"
-          },
-          "latest": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The newest version that isn't withdrawn. null if all are."
-          },
-          "versions": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "object",
-              "required": [
-                "version",
-                "url",
-                "size",
-                "sha256",
-                "released"
-              ],
-              "properties": {
-                "version": {
-                  "type": "string",
-                  "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
-                },
-                "url": {
-                  "type": "string",
-                  "pattern": "^https://",
-                  "maxLength": 500,
-                  "description": "Of the .vly."
-                },
-                "size": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 2147483648
-                },
-                "sha256": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$",
-                  "description": "Of the whole .vly."
-                },
-                "released": {
-                  "type": "string",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-                },
-                "withdrawn": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 200,
-                  "description": "Why nobody should install it. Missing if it's good."
-                },
-                "exe": {
-                  "type": "object",
-                  "description": "The app's program on its own, exactly as it is in the package. For the website.",
-                  "required": [
-                    "url",
-                    "size",
-                    "sha256"
-                  ],
-                  "properties": {
-                    "url": {
-                      "type": "string",
-                      "pattern": "^https://",
-                      "maxLength": 500,
-                      "description": "Of the .exe."
-                    },
-                    "size": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "sha256": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{64}$"
-                    }
-                  }
-                }
-              }
-            },
-            "description": "From new to old."
+            }
           }
         }
       }

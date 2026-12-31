@@ -1,27 +1,21 @@
-//! The signed list of apps and their versions. docs/format.md describes the file.
+//! The apps that were approved, by name. docs/format.md describes the file.
 
-use crate::envelope;
 use crate::error::{Error, Kind, Result};
-use crate::header::{LARGEST_TOTAL, accent_color};
-use crate::names::{check_id, check_text, check_url};
-use crate::time::{Day, Time};
-use crate::trust::{Purpose, Trust};
+use crate::github::{Release, Repo};
+use crate::names::{check_id, check_text};
 use crate::version::Version;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub const SCHEMA: u32 = 1;
+pub const LARGEST: u64 = 4 << 20;
 
 /// Fields that this version doesn't know are ignored, unlike in packages. Otherwise adding one would cut
-/// off every older VlyGet, which then couldn't even update itself.
+/// off every older VlyGet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Catalog {
     pub schema: u32,
-    /// Goes up with every catalog.
-    pub serial: u64,
-    pub created: Time,
-    pub expires: Time,
     pub apps: Vec<Listed>,
 }
 
@@ -31,58 +25,30 @@ pub struct Listed {
     pub id: String,
     pub name: String,
     pub description: String,
-    pub homepage: String,
-    pub license: String,
-    #[serde(default)]
+    /// Its releases have the packages.
+    pub repo: Repo,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
-    /// What the developer says it changes, for the website.
-    #[serde(default)]
-    pub changes: Vec<String>,
-    #[serde(default)]
-    pub accent: Option<String>,
-    /// The newest one that wasn't withdrawn. None if all of them were.
-    pub latest: Option<Version>,
-    /// The newest first.
-    pub versions: Vec<Release>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Release {
-    pub version: Version,
-    /// Of the `.vly`.
-    pub url: String,
-    pub size: u64,
-    pub sha256: String,
-    pub released: Day,
-    /// The same program without a package, for people who don't want to install it.
+    /// Why nobody should have this app at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exe: Option<Program>,
-    /// Why nobody should install it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub withdrawn: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Program {
-    pub url: String,
-    pub size: u64,
-    pub sha256: String,
+    pub blocked: Option<String>,
+    /// Versions that nobody should install, each with the reason.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blocked_versions: BTreeMap<Version, String>,
 }
 
 impl Catalog {
-    /// Checks the signature first, and then everything in it.
-    pub fn open(mut bytes: &[u8], trust: &Trust) -> Result<Self> {
-        let opened = envelope::open(&mut bytes, Purpose::Catalog, trust).map_err(not_this_file)?;
-        if !bytes.is_empty() {
-            return Err(not_this_file(Error::untrusted("There's something after the end of the catalog.")));
-        }
-        Self::parse(&opened.json)
-            .map_err(|problem| not_this_file(Error::untrusted(format!("The catalog can't be used: {problem}."))))
+    /// Reads it and checks everything in it.
+    pub fn read(json: &[u8]) -> Result<Self> {
+        Self::parse(json).map_err(|problem| {
+            Error::new(
+                Kind::Damaged,
+                format!("The catalog can't be used: {problem}."),
+                "VlyGet keeps using the last good catalog, if there is one. Try again later.",
+            )
+        })
     }
 
-    /// For bytes whose signature is right.
     fn parse(json: &[u8]) -> std::result::Result<Self, String> {
         #[derive(Deserialize)]
         struct Only {
@@ -93,28 +59,28 @@ impl Catalog {
             return Err(format!("it has schema {}, which needs a newer VlyGet", only.schema));
         }
         let catalog: Self = serde_json::from_slice(json).map_err(|error| error.to_string())?;
-        catalog.check()?;
+        let (mut ids, mut repos) = (HashSet::new(), HashSet::new());
+        for app in &catalog.apps {
+            app.check().map_err(|problem| format!("{:?}: {problem}", app.id))?;
+            if !ids.insert(&app.id) || !repos.insert(app.repo.to_string().to_lowercase()) {
+                return Err(format!("{:?} or its repository is in it twice", app.id));
+            }
+        }
         Ok(catalog)
     }
 
-    pub fn check(&self) -> std::result::Result<(), String> {
-        let ensure = |is_fine: bool, problem: &str| if is_fine { Ok(()) } else { Err(problem.to_string()) };
-        ensure(self.serial > 0, "it has no serial number")?;
-        ensure(self.expires > self.created, "it expires before it was made")?;
-        let mut ids = HashSet::new();
-        for app in &self.apps {
-            ensure(ids.insert(&app.id), &format!("{:?} is in it twice", app.id))?;
-            app.check().map_err(|problem| format!("{:?}: {problem}", app.id))?;
-        }
-        Ok(())
-    }
-
+    /// The entry with this name.
     pub fn app(&self, id: &str) -> Option<&Listed> {
         self.apps.iter().find(|app| app.id == id)
     }
 
-    pub fn is_expired(&self) -> bool {
-        Time::now() >= self.expires
+    /// The entry about an app. If it's known where that came from, only this decides, because
+    /// anyone can give an app any ID.
+    pub fn about(&self, id: &str, source: Option<&Repo>) -> Option<&Listed> {
+        match source {
+            Some(source) => self.apps.iter().find(|app| app.repo == *source),
+            None => self.app(id),
+        }
     }
 
     /// Apps that have every word somewhere. Those with it in their name come first.
@@ -123,7 +89,7 @@ impl Catalog {
         let is_match = |app: &&Listed| {
             let all = [&app.id, &app.name, &app.description].into_iter().chain(&app.keywords);
             let all = all.map(|text| text.to_lowercase()).collect::<Vec<_>>().join("\n");
-            words.iter().all(|word| all.contains(word))
+            app.blocked.is_none() && words.iter().all(|word| all.contains(word))
         };
         let mut found: Vec<&Listed> = self.apps.iter().filter(is_match).collect();
         let is_in_name = |app: &Listed| {
@@ -135,92 +101,76 @@ impl Catalog {
     }
 }
 
-/// The usual advice is about packages.
-fn not_this_file(error: Error) -> Error {
-    Error { next: "VlyGet keeps using the last good catalog, if there is one. Try again later.".into(), ..error }
-}
-
 impl Listed {
     fn check(&self) -> std::result::Result<(), String> {
-        let ensure = |is_fine: bool, problem: &str| if is_fine { Ok(()) } else { Err(problem.to_string()) };
         check_id(&self.id)?;
         check_text("name", &self.name, 64)?;
         check_text("description", &self.description, 300)?;
-        check_text("license", &self.license, 64)?;
-        check_url("homepage", &self.homepage)?;
         self.keywords.iter().try_for_each(|keyword| check_text("keyword", keyword, 40))?;
-        self.changes.iter().try_for_each(|change| check_text("change", change, 200))?;
-        let is_color = self.accent.as_ref().is_none_or(|accent| accent_color(accent).is_some());
-        ensure(is_color, "the accent has to be a colour such as #8450a0")?;
-        for release in &self.versions {
-            check_url("address", &release.url)?;
-            ensure(release.size > 0 && release.size <= LARGEST_TOTAL, "a version has an impossible size")?;
-            let is_hash = |text: &str| text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-            ensure(is_hash(&release.sha256), "a version has no SHA-256")?;
-            if let Some(exe) = &release.exe {
-                check_url("address of the program", &exe.url)?;
-                ensure(is_hash(&exe.sha256) && exe.size > 0, "a program has no SHA-256 or size")?;
-            }
-            release.withdrawn.iter().try_for_each(|reason| check_text("reason", reason, 200))?;
-        }
-        let is_ordered = self.versions.is_sorted_by(|a, b| a.version > b.version);
-        ensure(is_ordered && !self.versions.is_empty(), "its versions aren't in order, from new to old")?;
-        ensure(self.latest == self.newest_good(), "\"latest\" isn't the newest version that's still good")
+        self.blocked.iter().chain(self.blocked_versions.values()).try_for_each(|why| check_text("reason", why, 200))
     }
 
-    pub fn newest_good(&self) -> Option<Version> {
-        self.versions.iter().find(|release| release.withdrawn.is_none()).map(|release| release.version)
-    }
-
-    pub fn release(&self, version: Version) -> Option<&Release> {
-        self.versions.iter().find(|release| release.version == version)
+    /// Why this version can't be installed.
+    pub fn blocks(&self, version: Version) -> Option<&String> {
+        self.blocked.as_ref().or(self.blocked_versions.get(&version))
     }
 }
 
-/// What the catalog says about one version of an app.
+/// The newest release that isn't blocked.
+pub fn newest_good<'a>(listed: Option<&Listed>, releases: &'a [Release]) -> Option<&'a Release> {
+    releases.iter().find(|release| listed.is_none_or(|app| app.blocks(release.version).is_none()))
+}
+
+/// What's known about one version of an app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Advice {
-    /// The catalog isn't there, can't be read or has expired. With the reason.
+    /// With the reason.
     Unchecked(String),
     NotListed,
     /// Nothing newer that's good.
     Newest,
     Newer(Version),
-    Withdrawn {
+    Blocked {
         reason: String,
         instead: Option<Version>,
+        /// Not only this version.
+        is_whole_app: bool,
     },
 }
 
 impl Advice {
-    pub fn about(catalog: &Catalog, id: &str, version: Version) -> Self {
-        let Some(app) = catalog.app(id) else { return Advice::NotListed };
-        if let Some(reason) = app.release(version).and_then(|release| release.withdrawn.clone()) {
-            return Advice::Withdrawn { reason, instead: app.latest };
+    pub fn about(listed: Option<&Listed>, releases: &[Release], version: Version) -> Self {
+        let newest = newest_good(listed, releases).map(|release| release.version);
+        if let Some((app, reason)) = listed.and_then(|app| Some((app, app.blocks(version)?))) {
+            let reason = reason.trim_end_matches('.').into();
+            return Advice::Blocked { reason, instead: newest, is_whole_app: app.blocked.is_some() };
         }
-        match app.latest {
-            Some(latest) if latest > version => Advice::Newer(latest),
-            // An old catalog can't say that there's nothing newer.
-            _ if catalog.is_expired() => Advice::Unchecked(format!("the catalog expired on {}", catalog.expires.day())),
-            _ => Advice::Newest,
+        match newest {
+            Some(newest) if newest > version => Advice::Newer(newest),
+            Some(_) => Advice::Newest,
+            None if listed.is_none() => Advice::NotListed,
+            None => Advice::Unchecked("VlyGet hasn't looked for its releases yet".into()),
         }
     }
 
-    /// A withdrawn version isn't installed, and there's no way past that.
+    /// A blocked version isn't installed, and there's no way past that.
     pub fn check(&self, name: &str, version: Version) -> Result<()> {
-        let Advice::Withdrawn { reason, instead } = self else { return Ok(()) };
+        let Advice::Blocked { reason, instead, is_whole_app } = self else { return Ok(()) };
+        if *is_whole_app {
+            return Err(Error::new(
+                Kind::Blocked,
+                format!("{name} is blocked: {reason}."),
+                "VlyGet doesn't install it.",
+            ));
+        }
         let next = match instead {
             Some(instead) => format!("The newest good version is {instead}. Install that one by its name."),
-            None => "There's no good version at the moment.".into(),
+            None => "Look for another version later.".into(),
         };
-        Err(Error::new(
-            Kind::Withdrawn,
-            format!("{name} {version} was withdrawn: {}.", reason.trim_end_matches('.')),
-            next,
-        ))
+        Err(Error::new(Kind::Blocked, format!("{name} {version} is blocked: {reason}."), next))
     }
 
-    pub fn is_withdrawn(&self) -> bool {
-        matches!(self, Advice::Withdrawn { .. })
+    pub fn is_blocked(&self) -> bool {
+        matches!(self, Advice::Blocked { .. })
     }
 }

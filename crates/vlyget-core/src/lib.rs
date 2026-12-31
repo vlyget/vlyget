@@ -3,7 +3,7 @@
 
 // A second lock on the same door as build.rs, for profiles that aren't called "release".
 #[cfg(all(feature = "test-hooks", not(debug_assertions)))]
-compile_error!("a release can't have the test-hooks feature, because that trusts the test keys");
+compile_error!("a release can't have the test-hooks feature, because that only works in a folder for tests");
 
 pub mod app;
 pub mod association;
@@ -12,6 +12,7 @@ pub mod doctor;
 pub mod envelope;
 pub mod error;
 pub mod events;
+pub mod github;
 pub mod header;
 pub mod install;
 pub mod names;
@@ -24,7 +25,6 @@ pub mod setup;
 pub mod testkit;
 pub mod time;
 pub mod transaction;
-pub mod trust;
 pub mod version;
 pub mod windows;
 

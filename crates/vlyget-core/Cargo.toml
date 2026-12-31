@@ -8,12 +8,11 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-# Trusts the test keys, allows http://127.0.0.1 and has the helpers for tests. A release build with
+# Only works in a folder for tests, allows http://127.0.0.1 and has the helpers for tests. A release build with
 # this fails, see build.rs.
 test-hooks = []
 
 [dependencies]
-ed25519-dalek = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

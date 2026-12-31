@@ -1,5 +1,0 @@
-# The public keys that VlyGet trusts. They're built into it, and nothing else can add one.
-#
-# One per line: what it can sign (package or catalog), the public key as 64 hex digits, and whose
-# it is. `vlyget-publish keygen` prints the line to add. More than one of each kind can be here, so
-# that a new key can be introduced before an old one is retired. See docs/keys.md.

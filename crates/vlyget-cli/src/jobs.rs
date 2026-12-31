@@ -4,7 +4,9 @@ use crate::args::Args;
 use crate::show::Screen;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
+use vlyget_core::app::Status;
 use vlyget_core::catalog::{Advice, Catalog};
+use vlyget_core::github::{self, Repo};
 use vlyget_core::header::Header;
 use vlyget_core::install::{Look, Options, Situation};
 use vlyget_core::online::Download;
@@ -15,7 +17,8 @@ use vlyget_core::{Error, Kind, Package, Result, Version, VlyGet};
 pub enum Source {
     File(PathBuf),
     Name(String, Option<Version>),
-    /// It can't be either. The others can still be installed.
+    Address(Repo, Option<Version>),
+    /// It can't be any of them. The others can still be installed.
     Wrong(String),
 }
 
@@ -25,14 +28,31 @@ pub struct Job {
     /// As it was typed.
     pub label: String,
     pub source: Source,
+    /// Whether to take the newest version if the wanted one can't be had.
+    pub or_newest: bool,
+    /// Whether what GitHub said a moment ago will do.
+    pub is_known: bool,
 }
 
 impl Job {
-    /// `driftglass`, `driftglass@0.5.2` or `driftglass-0.5.2.vly`.
+    pub fn new(label: impl Into<String>, source: Source) -> Self {
+        Self { label: label.into(), source, or_newest: false, is_known: false }
+    }
+
+    /// `driftglass`, `https://github.com/driftglass-tb/driftglass` or `driftglass-0.5.2.vly`. The first two can
+    /// have a version, as in `driftglass@0.5.2`.
     pub fn read(text: &str) -> Self {
-        let label = text.to_string();
-        if text.to_lowercase().ends_with(".vly") || text.contains(['\\', '/']) {
-            return Self { label, source: Source::File(text.into()) };
+        let is_file = text.to_lowercase().ends_with(".vly");
+        if github::is_address(text) && !(is_file && !text.contains("://")) {
+            let (address, version) = match text.rsplit_once('@') {
+                Some((address, version)) if !version.contains('/') => (address, Some(version.parse::<Version>())),
+                _ => (text, None),
+            };
+            let source = version.transpose().and_then(|version| Ok(Source::Address(address.parse()?, version)));
+            return Self::new(text, source.unwrap_or_else(Source::Wrong));
+        }
+        if is_file || text.contains(['\\', '/']) {
+            return Self::new(text, Source::File(text.into()));
         }
         let (id, version) = match text.split_once('@') {
             Some((id, version)) => (id, Some(version.parse::<Version>())),
@@ -42,11 +62,11 @@ impl Job {
             vlyget_core::names::check_id(id)?;
             Ok(Source::Name(id.into(), version))
         });
-        Self { label, source: source.unwrap_or_else(Source::Wrong) }
+        Self::new(text, source.unwrap_or_else(Source::Wrong))
     }
 
     pub fn named(id: &str, version: Option<Version>) -> Self {
-        Self { label: id.into(), source: Source::Name(id.into(), version) }
+        Self::new(id, Source::Name(id.into(), version))
     }
 }
 
@@ -82,11 +102,10 @@ pub struct Done {
 /// Shows what would happen for all of them, asks once, and does it. One that fails doesn't stop the others.
 pub fn run(vlyget: &VlyGet, args: &Args, jobs: Vec<Job>, screen: &mut Screen) -> Result<Vec<Done>> {
     let is_named = |job: &Job| matches!(job.source, Source::Name(..));
+    let is_online = |job: &Job| matches!(job.source, Source::Address(..));
     let catalog = jobs.iter().any(is_named).then(|| vlyget.recent_catalog(screen));
-    if catalog.is_none()
-        && let Some(warning) = vlyget.expiry_warning()
-    {
-        screen.warn(&warning);
+    if catalog.is_none() && jobs.iter().any(is_online) {
+        vlyget.catalog_if_possible(screen)?;
     }
     let is_only = jobs.len() == 1;
     let mut results: Vec<(String, Map<String, Value>, Result<()>)> = Vec::new();
@@ -120,6 +139,8 @@ pub fn run(vlyget: &VlyGet, args: &Args, jobs: Vec<Job>, screen: &mut Screen) ->
         screen.say("\nThis was only a look. Nothing was changed.");
     } else if !ready.is_empty() {
         let is_older = ready.iter().any(|(_, _, options)| options.older && !args.allow_older);
+        let is_approved = |package: &Package| vlyget.is_approved(&package.header.id, package.source.as_ref());
+        let are_approved = ready.iter().all(|(_, holder, _)| is_approved(holder.package()));
         let question = match &ready[..] {
             [(index, ..)] => {
                 let action = results[*index].1.get("action").and_then(Value::as_str).unwrap_or("install");
@@ -127,7 +148,7 @@ pub fn run(vlyget: &VlyGet, args: &Args, jobs: Vec<Job>, screen: &mut Screen) ->
             }
             more => format!("\nCarry on with these {} apps?", more.len()),
         };
-        if !args.yes && !screen.ask(&question, !is_older)? {
+        if !args.yes && !screen.ask(&question, are_approved && !is_older)? {
             return Err(crate::stopped());
         }
         let mut path_changed = false;
@@ -209,43 +230,34 @@ fn prepare(
     let can_ask_older = is_only && !args.yes && !args.dry_run && screen.can_ask();
     let holder = match &job.source {
         Source::Wrong(problem) => {
-            let next = "Use a name, or the path of a .vly file.";
+            let next = "Use a name, the address of a repository on GitHub, or the path of a .vly file.";
             return Err(Error::new(Kind::Usage, format!("{problem}."), next));
         }
         Source::File(path) => Holder::File(Box::new(vlyget.open(path)?)),
         Source::Name(id, version) => {
-            let catalog = match catalog {
-                Some(Ok(catalog)) => catalog,
-                Some(Err(error)) => return Err(error.clone()),
-                None => unreachable!("there's a catalog if there's a name"),
+            // An app that's installed already has its place, and may not be in the catalog.
+            let installed = vlyget.status(id).ok().and_then(|status| status.app.active.source);
+            let repo = match (installed, catalog) {
+                (Some(repo), _) => repo,
+                (None, Some(Err(error))) => return Err(error.clone()),
+                (None, Some(Ok(catalog))) => {
+                    catalog.app(id).map(|app| app.repo.clone()).ok_or_else(|| not_in_catalog(id))?
+                }
+                (None, None) => unreachable!("there's a catalog if there's a name"),
             };
-            let app = catalog.app(id).ok_or_else(|| not_in_catalog(id))?;
-            let Some(wanted) = version.or(app.latest) else {
-                let what = format!("Every version of {} was withdrawn.", app.name);
-                return Err(Error::new(Kind::Withdrawn, what, "Try again later."));
-            };
-            let release = app.release(wanted).ok_or_else(|| {
-                let all: Vec<String> = app.versions.iter().map(|release| release.version.to_string()).collect();
-                let what = format!("The catalog doesn't have {} {wanted}.", app.name);
-                Error::new(Kind::NotFound, what, format!("It has {}.", all.join(", ")))
-            })?;
-            // Also if it's installed, because then this is when to say so.
-            if let Some(reason) = &release.withdrawn {
-                Advice::Withdrawn { reason: reason.clone(), instead: app.latest }.check(&app.name, wanted)?;
+            match online(vlyget, job, &repo, Some(id), *version, options, json, screen)? {
+                Online::Already(version) => return Ok(Ready::Already(version)),
+                Online::Got(download) => Holder::Download(download),
             }
-            // Setting up a PC again shouldn't fail because something is there already.
-            if let Ok(status) = vlyget.status(id)
-                && let Some(installed) = status.version()
-                && !status.is_damaged()
-                && !options.repair
-                && (installed == wanted || version.is_none() && installed > wanted && !status.advice.is_withdrawn())
-                && !options.older
-            {
-                json.insert("app".into(), json!({ "id": id, "name": app.name }));
-                screen.say(format!("{} {installed} is already installed.", app.name));
-                return Ok(Ready::Already(installed));
+        }
+        Source::Address(repo, version) => {
+            // Its ID is only known without a download if it's in the catalog or installed.
+            let is_it = |status: &Status| status.app.active.source.as_ref() == Some(repo);
+            let id = vlyget.list()?.into_iter().find(is_it).map(|status| status.id);
+            match online(vlyget, job, repo, id.as_deref(), *version, options, json, screen)? {
+                Online::Already(version) => return Ok(Ready::Already(version)),
+                Online::Got(download) => Holder::Download(download),
             }
-            Holder::Download(Box::new(vlyget.download(app, release, screen)?))
         }
     };
 
@@ -253,12 +265,12 @@ fn prepare(
     let header = &package.header;
     json.insert("app".into(), json!({ "id": header.id, "name": header.name }));
     json.insert("version".into(), header.version.to_string().into());
-    options.older |= can_ask_older && matches!(vlyget.look(header)?.situation, Situation::Older(_));
-    let look = vlyget.preview(header, options)?;
+    options.older |= can_ask_older && matches!(vlyget.look(package)?.situation, Situation::Older(_));
+    let look = vlyget.preview(package, options)?;
     if args.dry_run {
         package.check()?;
     }
-    describe(vlyget, package, &look, matches!(job.source, Source::File(_)), json, screen);
+    describe(vlyget, package, &look, json, screen);
     look.setup.warnings.iter().for_each(|warning| {
         // While installing, the core says these itself.
         if args.dry_run {
@@ -268,19 +280,60 @@ fn prepare(
     Ok(Ready::Go { holder, options })
 }
 
-pub fn not_in_catalog(id: &str) -> Error {
-    Error::new(Kind::NotFound, format!("The catalog has no app called {id:?}."), "To look for one, run: vlyget search")
+enum Online {
+    Already(Version),
+    Got(Box<Download>),
 }
 
-fn describe(
+/// Downloads the right version, unless it's installed.
+#[allow(clippy::too_many_arguments)]
+fn online(
     vlyget: &VlyGet,
-    package: &Package,
-    look: &Look,
-    is_file: bool,
+    job: &Job,
+    repo: &Repo,
+    id: Option<&str>,
+    version: Option<Version>,
+    options: Options,
     json: &mut Map<String, Value>,
     screen: &mut Screen,
-) {
+) -> Result<Online> {
+    let releases = if job.is_known { vlyget.known_releases(repo) } else { vlyget.releases(repo, screen)? };
+    let release = match vlyget.choose(repo, &releases, version) {
+        Err(error) if job.or_newest && matches!(error.kind, Kind::NotFound | Kind::Blocked) => {
+            let newest = vlyget.choose(repo, &releases, None)?;
+            screen.warn(&format!("{} The newest version is used instead.", error.what));
+            newest
+        }
+        release => release?,
+    };
+    // Setting up a PC again shouldn't fail because something is there already.
+    if let Some(status) = id.and_then(|id| vlyget.status(id).ok())
+        && let Some(installed) = status.version()
+        && !status.is_damaged()
+        && !options.repair
+        && !options.older
+        && (installed == release.version
+            || version.is_none() && installed > release.version && !status.advice.is_blocked())
+    {
+        let name = &status.app.active.header.name;
+        json.insert("app".into(), json!({ "id": status.id, "name": name }));
+        screen.say(format!("{name} {installed} is already installed."));
+        return Ok(Online::Already(installed));
+    }
+    Ok(Online::Got(Box::new(vlyget.download(repo, release, screen)?)))
+}
+
+pub fn not_in_catalog(id: &str) -> Error {
+    Error::new(
+        Kind::NotFound,
+        format!("The catalog has no app called {id:?}."),
+        "To look for one, run: vlyget search. If you have the address of its repository, use that instead of the name.",
+    )
+}
+
+fn describe(vlyget: &VlyGet, package: &Package, look: &Look, json: &mut Map<String, Value>, screen: &mut Screen) {
     let header: &Header = &package.header;
+    let is_file = package.source.is_none();
     let action = match look.situation {
         Situation::New => "install",
         Situation::Update(_) => "update",
@@ -293,7 +346,12 @@ fn describe(
     };
     screen.say(format!("\n{} {from}{} ({action})", header.name, header.version));
     screen.say(format!("  {}", header.description));
-    screen.say(format!("  Signed by {}", package.signed_by));
+    let is_approved = vlyget.is_approved(&header.id, package.source.as_ref());
+    match &package.source {
+        Some(repo) if is_approved => screen.say(format!("  From {repo}, which is in the catalog")),
+        Some(repo) => screen.say(format!("  From {repo}")),
+        None => screen.say("  From a file"),
+    }
     let setup = look.setup.describe(&vlyget.places, header);
     screen.say("  VlyGet will:");
     if look.is_running {
@@ -307,6 +365,18 @@ fn describe(
     if matches!(look.situation, Situation::Older(_)) {
         screen.warn(&format!("Newer settings of {} may not work in the older version.", header.name));
     }
+    if !is_approved && header.id != OWN_ID {
+        screen.warn(&match &package.source {
+            Some(_) => format!(
+                "{} isn't in the catalog, so nobody checked it for VlyGet. Only install it if you trust who made it.",
+                header.name
+            ),
+            None => format!(
+                "VlyGet can't tell who made this file. Only install {} if you trust where you got it.",
+                header.name
+            ),
+        });
+    }
     match &look.catalog {
         Advice::Newer(newer) if is_file => screen.warn(&format!(
             "There's a newer version of {}, {newer}. To get that one: vlyget install {}",
@@ -314,11 +384,13 @@ fn describe(
         )),
         // The installer of VlyGet does this before there can be a catalog.
         Advice::Unchecked(why) if is_file && header.id != OWN_ID => {
-            screen.warn(&format!("VlyGet couldn't check whether this version is outdated or was withdrawn: {why}."))
+            screen.warn(&format!("VlyGet couldn't check whether this version is outdated or blocked: {why}."))
         }
         _ => {}
     }
     json.insert("action".into(), action.into());
+    json.insert("repo".into(), json!(package.source));
+    json.insert("approved".into(), is_approved.into());
     json.insert("isRunning".into(), look.is_running.into());
     json.insert("setup".into(), setup.into());
     json.insert("changes".into(), header.changes.clone().into());

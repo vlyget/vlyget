@@ -1,6 +1,6 @@
 [package]
 name = "vlyget-publish"
-description = "Creates and signs packages for VlyGet"
+description = "Makes packages and the website for VlyGet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,15 +9,10 @@ repository.workspace = true
 
 [dependencies]
 vlyget-core = { workspace = true }
-ed25519-dalek = { workspace = true, features = ["pem", "pkcs8"] }
-getrandom = "0.4"
 lexopt = { workspace = true }
-pkcs8 = { version = "0.11", features = ["encryption", "getrandom", "pem", "std"] }
-rpassword = "8"
-serde = { workspace = true }
-serde_json = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 vlyget-core = { workspace = true, features = ["test-hooks"] }
 
 [lints]

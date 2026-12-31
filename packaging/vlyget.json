@@ -3,7 +3,7 @@
   "id": "vlyget",
   "name": "VlyGet",
   "version": "0.1.0",
-  "description": "Installs and updates vlyth's Windows apps",
+  "description": "Installs and updates Windows apps from their repositories on GitHub",
   "license": "MIT",
   "homepage": "https://github.com/vlyget/vlyget",
   "files": [

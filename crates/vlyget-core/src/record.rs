@@ -2,6 +2,7 @@
 
 use crate::error::{Doing, Error, Kind, Result};
 use crate::events::Observer;
+use crate::github::Repo;
 use crate::header::Header;
 use crate::places::Places;
 use crate::time::Time;
@@ -53,7 +54,9 @@ pub struct Kept {
     pub version: Version,
     /// From the package. For one that updated itself, that was an older version.
     pub header: Header,
-    pub signed_by: String,
+    /// Where its updates are. None if it was installed from a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Repo>,
     /// Of the `run` program, if the app updated itself to this version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_itself: Option<String>,

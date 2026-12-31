@@ -1,4 +1,2 @@
 /target
 /dist
-# Private keys. These must never be committed.
-*.vlykey

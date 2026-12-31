@@ -43,13 +43,6 @@ impl VlyGet {
     /// Without changing anything.
     pub fn examine(&self) -> Vec<Finding> {
         let mut found = Vec::new();
-        if self.trust.keys().is_empty() {
-            found.push(problem(
-                "keys",
-                "This VlyGet was built without any keys, so it can't install anything.",
-                "See docs/keys.md.",
-            ));
-        }
         if is_interrupted(&self.places) {
             found.push(fixable("changes", "A change was interrupted, or is still going on."));
         } else if exists(&self.places.work()) {
@@ -113,9 +106,6 @@ impl VlyGet {
 
     fn examine_catalog(&self, found: &mut Vec<Finding>) {
         match self.cached_catalog() {
-            Ok(Some(cached)) if cached.catalog.is_expired() => {
-                found.push(fixable("catalog", crate::online::expired(&cached.catalog)));
-            }
             Ok(Some(_)) => {}
             Ok(None) => {
                 found.push(Finding { is_problem: false, ..fixable("catalog", "There's no catalog on this PC yet.") })
@@ -160,15 +150,16 @@ impl VlyGet {
             }
             Actual::AsRecorded => {}
         }
-        if let Advice::Withdrawn { reason, instead } = &status.advice {
+        if let Advice::Blocked { reason, instead, is_whole_app } = &status.advice {
             let advice = match instead {
+                _ if *is_whole_app => format!("You should remove it: vlyget uninstall {id}"),
                 Some(instead) if status.version() > Some(*instead) => {
                     format!("The newest good version is {instead}. To go back: vlyget install {id} --allow-older")
                 }
                 Some(instead) => format!("To get {instead}, which is good: vlyget install {id}"),
-                None => "There's no good version at the moment.".into(),
+                None => format!("To look for a good version: vlyget update {id}"),
             };
-            found.push(problem(id, format!("{name} {} was withdrawn: {reason}", app.active.version), advice));
+            found.push(problem(id, format!("{name} {} is blocked: {reason}", app.active.version), advice));
         }
 
         let (current, folder) = (self.places.current(id), self.places.version(id, app.active.version));

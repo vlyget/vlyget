@@ -51,6 +51,18 @@ fn read(url: &str) -> Option<Address<'_>> {
 
 /// Gets `url` into `to`. `progress` hears how many bytes there are so far, and stops it with false.
 pub fn get(url: &str, most: u64, to: &mut impl Write, progress: &mut dyn FnMut(u64) -> bool) -> Result<()> {
+    match fetch(url, most, to, progress)? {
+        200 => Ok(()),
+        status => {
+            let host = read(url).map_or(url, |address| address.host);
+            let what = format!("{host} answered {status} for {url}.");
+            Err(Error::new(Kind::Network, what, "Check your internet connection and try again."))
+        }
+    }
+}
+
+/// The same, but with the answer's number. Only what comes with 200 is written.
+pub fn fetch(url: &str, most: u64, to: &mut impl Write, progress: &mut dyn FnMut(u64) -> bool) -> Result<u32> {
     let network = |what: String| Error::new(Kind::Network, what, "Check your internet connection and try again.");
     let address = read(url).ok_or_else(|| network(format!("{url} isn't an address that VlyGet can use.")))?;
     let host = address.host;
@@ -99,7 +111,7 @@ pub fn get(url: &str, most: u64, to: &mut impl Write, progress: &mut dyn FnMut(u
         )
         .map_err(failed)?;
         if status != 200 {
-            return Err(network(format!("{host} answered {status} for {url}.")));
+            return Ok(status);
         }
 
         let (mut done, mut buffer) = (0, vec![0u8; 64 << 10]);
@@ -107,11 +119,11 @@ pub fn get(url: &str, most: u64, to: &mut impl Write, progress: &mut dyn FnMut(u
             let mut count = 0;
             WinHttpReadData(request.0, buffer.as_mut_ptr().cast(), buffer.len() as u32, &mut count).map_err(failed)?;
             if count == 0 {
-                return Ok(());
+                return Ok(status);
             }
             done += u64::from(count);
             if done > most {
-                return Err(Error::untrusted(format!("{url} is larger than it should be.")));
+                return Err(Error::damaged(format!("{url} is larger than it should be.")));
             }
             to.write_all(&buffer[..count as usize]).map_err(|error| {
                 Error::failed(format!("Could not save the download: {error}"), "Check that the disk isn't full.")

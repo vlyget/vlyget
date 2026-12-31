@@ -1,9 +1,7 @@
-# Builds everything for a release of VlyGet, into the folder dist. It asks for the passphrase of your key, and
-# uploads nothing.
+# Builds everything for a release of VlyGet, into the folder dist. It uploads nothing.
 #
-#   .\packaging\build-release.ps1 -Key "$HOME\Keys\package-2027.vlykey"
+#   .\packaging\build-release.ps1
 param(
-    [Parameter(Mandatory)] [string] $Key,
     # Where the files of this release will be.
     [string] $BaseUrl
 )
@@ -29,9 +27,7 @@ try {
     $package = Join-Path $dist "vlyget-$version.vly"
     $manifest = Join-Path $PSScriptRoot 'vlyget.json'
     $publish = Join-Path $built 'vlyget-publish.exe'
-    Invoke-Checked $publish @('pack', $built, '--manifest', $manifest, '--version', $version, '--key', $Key, '--out', $package)
-    # Nobody could install one that VlyGet doesn't trust.
-    Invoke-Checked $publish @('verify', $package)
+    Invoke-Checked $publish @('pack', $built, '--manifest', $manifest, '--version', $version, '--out', $package)
 
     # What the installer downloads: a VlyGet to start with, and its package.
     $parts = Join-Path $dist 'parts'
@@ -49,7 +45,6 @@ try {
 
     Write-Host "`nUpload these to the release v$version, so that they're at $BaseUrl"
     Get-ChildItem -LiteralPath $dist | ForEach-Object { Write-Host "  $($_.Name)" }
-    Write-Host "Then: vlyget-publish add $BaseUrl/vlyget-$version.vly"
 } finally {
     Pop-Location
 }

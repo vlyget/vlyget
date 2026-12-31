@@ -1,6 +1,5 @@
-//! Turns an app's folder and its `vlyget.json` into a signed package.
+//! Turns an app's folder and its `vlyget.json` into a package.
 
-use crate::key::Key;
 use std::path::{Path, PathBuf};
 use vlyget_core::header::{FileEntry, Header, LARGEST_FILE, LARGEST_PICTURE, LARGEST_TOTAL, Look, Manifest, is_own};
 use vlyget_core::names::{OWN_FOLDER, check_path};
@@ -130,8 +129,8 @@ pub fn prepare(folder: &Path, manifest_path: &Path, version: Option<Version>) ->
 }
 
 impl Prepared {
-    pub fn sign(&self, key: &Key) -> Result<Vec<u8>> {
-        package::write(&self.header, &self.files, &key.public, |bytes| key.sign(bytes))
+    pub fn write(&self) -> Result<Vec<u8>> {
+        package::write(&self.header, &self.files)
     }
 }
 

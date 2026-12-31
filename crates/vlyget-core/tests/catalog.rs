@@ -1,10 +1,10 @@
-//! Catalogs and downloads that aren't what they should be, and working without the internet.
+//! The catalog, releases on GitHub and downloads that aren't what they should be, and working without the internet.
 
 use proptest::prelude::*;
 use vlyget_core::catalog::{Advice, Catalog, Listed};
+use vlyget_core::github::Release;
 use vlyget_core::install::Options;
-use vlyget_core::testkit::{self, CATALOG_KEY, Folder, PACKAGE_KEY, Server, details, listed, package, sign_catalog};
-use vlyget_core::trust::Trust;
+use vlyget_core::testkit::{self, Folder, Server, details, listed, package, repo};
 use vlyget_core::{Error, Kind, Observer, Silent, Version, VlyGet};
 
 const V1: Version = Version(1, 0, 0);
@@ -21,86 +21,37 @@ impl Pc {
         let (folder, server) = (Folder::new(name), Server::start());
         let mut places = folder.places();
         testkit::prepare(&places);
-        places.catalog_url = format!("{}catalog.vlycat", server.url);
+        places.catalog_url = format!("{}catalog.json", server.url);
+        places.github = server.url.trim_end_matches('/').into();
         Self { vlyget: VlyGet::new(places), folder, server }
     }
-    fn publish(&self, catalog: &Catalog) {
-        self.server.put("catalog.vlycat", sign_catalog(catalog, &CATALOG_KEY));
+    fn publish(&self, apps: &[Listed]) {
+        self.server.put("catalog.json", testkit::catalog(apps));
+        self.vlyget.refresh(&mut Silent).unwrap();
     }
-    fn refresh(&self) -> Result<u64, Error> {
-        self.vlyget.refresh(&mut Silent).map(|cached| cached.catalog.serial)
+    fn releases(&self, name: &str) -> Result<Vec<Release>, Error> {
+        self.vlyget.releases(&repo(name), &mut Silent)
     }
-    fn serial(&self) -> u64 {
-        self.vlyget.cached_catalog().unwrap().unwrap().catalog.serial
-    }
-    /// Downloads and installs the newest one in `app`.
-    fn install(&self, app: &Listed) -> Result<(), Error> {
-        let download = self.vlyget.download(app, &app.versions[0], &mut Silent)?;
+    /// Downloads and installs the newest good one from `tests/<name>`.
+    fn install(&self, name: &str) -> Result<(), Error> {
+        let releases = self.releases(name)?;
+        let release = self.vlyget.choose(&repo(name), &releases, None)?;
+        let download = self.vlyget.download(&repo(name), release, &mut Silent)?;
         self.vlyget.install(&download.package, Options::default(), &mut Silent).map(|_| ())
     }
-    /// Nothing is left of a download, whatever happened.
     fn is_clean(&self) -> bool {
         std::fs::read_dir(self.vlyget.places.downloads()).unwrap().count() == 0
             && self.vlyget.list().unwrap().is_empty()
+    }
+    fn file(&self, bytes: &[u8]) -> vlyget_core::Package {
+        let path = self.folder.join(format!("{}.vly", vlyget_core::transaction::new_name()));
+        std::fs::write(&path, bytes).unwrap();
+        self.vlyget.open(&path).unwrap()
     }
 }
 
 fn app(id: &str, version: Version) -> Vec<u8> {
     package(&details(id, version), &[("app.exe", b"MZ the program")])
-}
-
-#[test]
-fn it_only_goes_forward() {
-    let pc = Pc::new("serial");
-    let first = testkit::catalog(5, 30, vec![]);
-    let catalog = |serial| Catalog { serial, ..first.clone() };
-    pc.publish(&catalog(5));
-    assert_eq!(pc.refresh().unwrap(), 5);
-    assert_eq!(pc.refresh().unwrap(), 5, "the same one again is fine");
-    pc.publish(&catalog(4));
-    assert_eq!(pc.refresh().unwrap_err().kind, Kind::Untrusted);
-    pc.publish(&testkit::catalog(5, 60, vec![]));
-    assert_eq!(pc.refresh().unwrap_err().kind, Kind::Untrusted, "another one with the same number");
-    assert_eq!(pc.serial(), 5);
-
-    // Deleting one of the two files doesn't help an older one either.
-    pc.publish(&catalog(4));
-    std::fs::remove_file(pc.vlyget.places.catalog()).unwrap();
-    assert!(pc.refresh().is_err());
-    pc.publish(&catalog(5));
-    pc.refresh().unwrap();
-    pc.publish(&catalog(4));
-    std::fs::write(pc.vlyget.places.catalog_state(), "damaged").unwrap();
-    assert!(pc.refresh().is_err());
-    pc.publish(&catalog(6));
-    assert_eq!(pc.refresh().unwrap(), 6);
-}
-
-#[test]
-fn a_catalog_that_isnt_trusted() {
-    let pc = Pc::new("catalog key");
-    let catalog = testkit::catalog(1, 30, vec![]);
-    let good = sign_catalog(&catalog, &CATALOG_KEY);
-    for index in 0..good.len() {
-        let mut bytes = good.clone();
-        bytes[index] ^= 1;
-        assert_eq!(Catalog::open(&bytes, &Trust::built_in()).unwrap_err().kind, Kind::Untrusted, "byte {index}");
-    }
-    pc.server.put("catalog.vlycat", good.clone());
-    pc.refresh().unwrap();
-    let newer = testkit::catalog(2, 30, vec![]);
-    for bytes in [
-        sign_catalog(&newer, &PACKAGE_KEY),
-        sign_catalog(&newer, &[7; 32]),
-        good[..good.len() - 1].to_vec(),
-        [&good[..], b"x"].concat(),
-        app("app", V1),
-        b"<html>Not found</html>".to_vec(),
-    ] {
-        pc.server.put("catalog.vlycat", bytes);
-        assert_eq!(pc.refresh().unwrap_err().kind, Kind::Untrusted);
-        assert_eq!(pc.serial(), 1, "the last good one stays");
-    }
 }
 
 /// Remembers the warnings.
@@ -115,192 +66,261 @@ impl Observer for Watch {
 }
 
 #[test]
-fn an_expired_catalog_still_works() {
-    let pc = Pc::new("expired");
-    let bytes = app("app", V1);
-    let url = pc.server.put("app.vly", bytes.clone());
-    let list = listed("app", &[(V1, &url, &bytes, None)]);
-    pc.publish(&testkit::catalog(1, -1, vec![list.clone()]));
+fn a_bad_catalog_never_replaces_a_good_one() {
+    let pc = Pc::new("bad catalog");
+    pc.publish(&[listed("app")]);
+    for bytes in
+        [&b"<html>Not found</html>"[..], b"", b"{}", br#"{"schema":2,"apps":[]}"#, br#"{"schema":1,"apps":[{}]}"#]
+    {
+        pc.server.put("catalog.json", bytes);
+        assert_eq!(pc.vlyget.refresh(&mut Silent).unwrap_err().kind, Kind::Damaged);
+        assert_eq!(pc.vlyget.cached_catalog().unwrap().unwrap().apps, [listed("app")], "the last good one stays");
+    }
+    // One that's old is only replaced if that works.
+    let path = pc.vlyget.places.catalog();
+    let day_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 60 * 60);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(day_ago).unwrap();
     let mut watch = Watch::default();
-    pc.vlyget.recent_catalog(&mut watch).unwrap();
-    assert!(watch.0.iter().any(|text| text.contains("expired")), "{:?}", watch.0);
-    assert!(matches!(pc.vlyget.advice("app", V1), Advice::Unchecked(_)), "it can't say that this is the newest");
-    pc.install(&list).unwrap();
-    // What it does say still counts.
-    assert_eq!(pc.vlyget.advice("app", Version(0, 9, 0)), Advice::Newer(V1));
+    assert_eq!(pc.vlyget.recent_catalog(&mut watch).unwrap().apps.len(), 1);
+    assert!(watch.0.iter().any(|text| text.contains("last good catalog")), "{:?}", watch.0);
+    pc.server.put("catalog.json", testkit::catalog(&[]));
+    assert!(pc.vlyget.recent_catalog(&mut Silent).unwrap().apps.is_empty());
+    // And a recent one isn't fetched again.
+    pc.server.put("catalog.json", testkit::catalog(&[listed("app")]));
+    assert!(pc.vlyget.recent_catalog(&mut Silent).unwrap().apps.is_empty());
 }
 
 #[test]
-fn both_checks_have_to_pass() {
-    let pc = Pc::new("both");
+fn a_download_has_to_be_what_the_release_says() {
+    let pc = Pc::new("downloads");
+    pc.publish(&[listed("app")]);
     let good = app("app", V1);
-    let check = |bytes: &[u8], listed: Listed| {
-        pc.server.put("app.vly", bytes);
-        let error = pc.install(&listed).unwrap_err();
-        assert!(error.kind == Kind::Untrusted && pc.is_clean(), "{error}");
+    let check = |served: &[u8]| {
+        pc.server.release("tests/app", &[(V1, &good)]);
+        pc.server.put("tests/app/app-1.0.0.vly", served);
+        let error = pc.install("app").unwrap_err();
+        assert!(error.kind == Kind::Damaged && pc.is_clean(), "{error}");
     };
-    let url = pc.server.put("app.vly", good.clone());
-    let entry = |bytes: &[u8]| listed("app", &[(V1, &url, bytes, None)]);
-
-    // The catalog agrees, but the package isn't signed by a package key.
-    let (header, files) = testkit::header(&details("app", V1), &[("app.exe", b"MZ the program")]);
-    let header = serde_json::to_vec(&header).unwrap();
-    for key in [&CATALOG_KEY, &[7; 32]] {
-        let bytes = testkit::seal(&header, &files, key);
-        check(&bytes, entry(&bytes));
+    check(&package(&details("app", V1), &[("app.exe", b"MZ another program")]));
+    check(&good[..good.len() - 1]);
+    check(&[&good[..], b"x"].concat());
+    let mut same_size = good.clone();
+    *same_size.last_mut().unwrap() ^= 1;
+    check(&same_size);
+    // A release with the wrong version, or another app than the catalog says.
+    for bytes in [app("app", V2), app("other", V1)] {
+        pc.server.release("tests/app", &[(V1, &bytes)]);
+        let error = pc.install("app").unwrap_err();
+        assert!(error.kind == Kind::Damaged && pc.is_clean(), "{error}");
     }
-    // The package is signed, but isn't the one in the catalog.
-    let other = package(&details("app", V1), &[("app.exe", b"MZ another program")]);
-    check(&other, entry(&good));
-    let mut wrong_hash = entry(&good);
-    wrong_hash.versions[0].sha256 = "0".repeat(64);
-    check(&good, wrong_hash);
-    for size in [good.len() as u64 - 1, good.len() as u64 + 1] {
-        let mut wrong_size = entry(&good);
-        wrong_size.versions[0].size = size;
-        check(&good, wrong_size);
-    }
-    // Another app or version, under this name.
-    for bytes in [app("other", V1), app("app", V2)] {
-        check(&bytes, entry(&bytes));
-    }
-    pc.server.put("app.vly", good.clone());
-    pc.install(&entry(&good)).unwrap();
+    pc.server.release("tests/app", &[(V1, &good)]);
+    pc.install("app").unwrap();
+    assert_eq!(pc.vlyget.status("app").unwrap().app.active.source, Some(repo("app")));
 }
 
 #[test]
-fn withdrawn_versions() {
-    let pc = Pc::new("withdrawn");
+fn repositories_that_cant_be_used() {
+    let pc = Pc::new("repositories");
+    assert_eq!(pc.releases("missing").unwrap_err().kind, Kind::NotFound);
+    pc.server.put("repos/tests/odd/releases", b"<html>".to_vec());
+    assert_eq!(pc.releases("odd").unwrap_err().kind, Kind::Network);
+    pc.server.release("tests/empty", &[]);
+    let error = pc.install("empty").unwrap_err();
+    assert!(error.kind == Kind::NotFound && error.what.contains(".vly"), "{error}");
+    pc.server.release("tests/app", &[(V1, &app("app", V1))]);
+    let releases = pc.releases("app").unwrap();
+    let error = pc.vlyget.choose(&repo("app"), &releases, Some(V2)).unwrap_err();
+    assert!(error.kind == Kind::NotFound && error.next.contains("1.0.0"), "{error}");
+}
+
+#[test]
+fn an_app_that_isnt_in_the_catalog() {
+    let pc = Pc::new("not listed");
+    pc.publish(&[listed("app")]);
+    pc.server.release("tests/other", &[(V1, &app("other", V1))]);
+    pc.server.release("tests/app", &[(V1, &app("app", V1))]);
+    pc.install("other").unwrap();
+    pc.install("app").unwrap();
+    assert!(pc.vlyget.is_approved("app", Some(&repo("app"))) && !pc.vlyget.is_approved("app", None));
+    assert!(!pc.vlyget.is_approved("other", Some(&repo("other"))));
+    // Windows should look at the programs of one that nobody checked.
+    let is_marked = |id: &str| pc.vlyget.places.current(id).join("app.exe:Zone.Identifier").exists();
+    assert!(is_marked("other") && !is_marked("app"));
+
+    pc.server.release("tests/other", &[(V1, &app("other", V1)), (V2, &app("other", V2))]);
+    pc.releases("other").unwrap();
+    assert_eq!(pc.vlyget.status("other").unwrap().advice, Advice::Newer(V2));
+    assert_eq!(pc.vlyget.status("app").unwrap().advice, Advice::Newest);
+    pc.install("other").unwrap();
+    assert_eq!(pc.vlyget.status("other").unwrap().version(), Some(V2));
+}
+
+/// Anyone can write any ID in a package.
+#[test]
+fn another_repository_cant_take_an_apps_place() {
+    let pc = Pc::new("stranger");
+    pc.publish(&[listed("app")]);
+    for id in ["app", "vlyget"] {
+        pc.server.release("tests/evil", &[(V2, &app(id, V2))]);
+        let error = pc.install("evil").unwrap_err();
+        assert!(error.kind == Kind::Conflict && error.what.contains("ID of another app"), "{error}");
+        assert!(pc.is_clean());
+    }
+    // The same for one that's only installed.
+    pc.server.release("tests/mine", &[(V1, &app("mine", V1))]);
+    pc.install("mine").unwrap();
+    pc.server.release("tests/evil", &[(V2, &app("mine", V2))]);
+    let error = pc.install("evil").unwrap_err();
+    assert!(
+        error.kind == Kind::Conflict && error.what.contains("installed from https://github.com/tests/mine"),
+        "{error}"
+    );
+    assert_eq!(pc.vlyget.status("mine").unwrap().version(), Some(V1));
+    // Someone who opens a file decided that, but the updates still come from where they did.
+    pc.vlyget.install(&pc.file(&app("mine", V2)), Options::default(), &mut Silent).unwrap();
+    assert_eq!(pc.vlyget.status("mine").unwrap().app.active.source, Some(repo("mine")));
+    pc.vlyget.rollback("mine", Options::default(), &mut Silent).unwrap();
+    assert_eq!(pc.vlyget.status("mine").unwrap().app.active.source, Some(repo("mine")));
+}
+
+#[test]
+fn blocked_versions_and_apps() {
+    let pc = Pc::new("blocked");
     let (one, two) = (app("app", V1), app("app", V2));
-    let urls = [pc.server.put("1.vly", one.clone()), pc.server.put("2.vly", two.clone())];
-    let list = |withdrawn| listed("app", &[(V1, &urls[0], &one, None), (V2, &urls[1], &two, withdrawn)]);
-    pc.publish(&testkit::catalog(1, 30, vec![list(Some("It's broken"))]));
-    pc.refresh().unwrap();
-    let error = pc.install(&list(Some("It's broken"))).unwrap_err();
-    assert!(error.kind == Kind::Withdrawn && error.what.contains("It's broken") && error.next.contains("1.0.0"));
+    pc.server.release("tests/app", &[(V1, &one), (V2, &two)]);
+    let mut blocked = listed("app");
+    blocked.blocked_versions.insert(V2, "It's broken.".into());
+    pc.publish(&[blocked.clone()]);
+    let releases = pc.releases("app").unwrap();
+    let choose = |version| pc.vlyget.choose(&repo("app"), &releases, version).map(|release| release.version);
+    assert_eq!(choose(None).unwrap(), V1, "the newest good one");
+    let error = choose(Some(V2)).unwrap_err();
+    assert!(
+        error.kind == Kind::Blocked && error.what.contains("It's broken") && error.next.contains("1.0.0"),
+        "{error}"
+    );
 
     // The same from a file, without going online, and with every option there is.
-    let path = pc.folder.join("two.vly");
-    std::fs::write(&path, &two).unwrap();
-    let package = pc.vlyget.open(&path).unwrap();
-    pc.server.remove("catalog.vlycat");
+    let package = pc.file(&two);
+    pc.server.remove("catalog.json");
     let all = Options { force: true, older: true, repair: true, keep_both: true, keep_apps: false };
-    assert_eq!(pc.vlyget.install(&package, all, &mut Silent).unwrap_err().kind, Kind::Withdrawn);
+    assert_eq!(pc.vlyget.install(&package, all, &mut Silent).unwrap_err().kind, Kind::Blocked);
 
-    // One that's already installed stays, and is known to be withdrawn.
-    pc.publish(&testkit::catalog(2, 30, vec![list(None)]));
-    pc.refresh().unwrap();
-    pc.vlyget.install(&package, Options::default(), &mut Silent).unwrap();
-    pc.publish(&testkit::catalog(3, 30, vec![list(Some("It's broken"))]));
-    pc.refresh().unwrap();
+    // One that's already installed stays, and is known to be blocked.
+    pc.publish(&[listed("app")]);
+    pc.install("app").unwrap();
+    pc.publish(&[blocked.clone()]);
     let status = pc.vlyget.status("app").unwrap();
-    assert_eq!(status.advice, Advice::Withdrawn { reason: "It's broken".into(), instead: Some(V1) });
-    assert!(!status.is_damaged() && status.version() == Some(V2));
+    let expected = Advice::Blocked { reason: "It's broken".into(), instead: Some(V1), is_whole_app: false };
+    assert!(status.advice == expected && !status.is_damaged() && status.version() == Some(V2), "{:?}", status.advice);
+
+    // A whole app, under any name.
+    blocked.blocked = Some("It steals passwords".into());
+    pc.publish(&[blocked]);
+    assert!(matches!(pc.vlyget.status("app").unwrap().advice, Advice::Blocked { is_whole_app: true, .. }));
+    assert_eq!(choose(None).unwrap_err().kind, Kind::Blocked);
+    assert_eq!(
+        pc.vlyget.install(&pc.file(&app("app", Version(3, 0, 0))), all, &mut Silent).unwrap_err().kind,
+        Kind::Blocked
+    );
+    let catalog = pc.vlyget.cached_catalog().unwrap().unwrap();
+    assert!(catalog.search("").is_empty() && !pc.vlyget.is_approved("app", Some(&repo("app"))));
 }
 
 #[test]
 fn a_file_without_the_internet() {
     let pc = Pc::new("offline");
-    pc.server.remove("catalog.vlycat");
-    let path = pc.folder.join("one.vly");
-    std::fs::write(&path, app("app", V1)).unwrap();
-    let package = pc.vlyget.open(&path).unwrap();
-    let look = pc.vlyget.look(&package.header).unwrap();
-    assert!(matches!(look.catalog, Advice::Unchecked(_)), "without a catalog it can't be checked");
+    let package = pc.file(&app("app", V1));
+    let advice = || pc.vlyget.look(&package).unwrap().catalog;
+    assert!(matches!(advice(), Advice::Unchecked(_)), "without a catalog it can't be checked");
     pc.vlyget.install(&package, Options::default(), &mut Silent).unwrap();
+    assert_eq!(pc.vlyget.source("app", None), None, "nobody knows where its updates are");
     // A damaged one is the same as none.
     std::fs::write(pc.vlyget.places.catalog(), "damaged").unwrap();
-    assert!(matches!(pc.vlyget.look(&package.header).unwrap().catalog, Advice::Unchecked(_)));
-    pc.publish(&testkit::catalog(1, 30, vec![listed("app", &[(V2, "https://example.com/2.vly", b"x", None)])]));
-    pc.refresh().unwrap();
-    pc.server.remove("catalog.vlycat");
-    assert_eq!(pc.vlyget.look(&package.header).unwrap().catalog, Advice::Newer(V2));
+    assert!(matches!(advice(), Advice::Unchecked(_)));
+    pc.publish(&[listed("app")]);
+    assert!(matches!(advice(), Advice::Unchecked(_)), "nobody asked for its releases yet");
+    assert_eq!(pc.vlyget.source("app", None), Some(repo("app")), "the catalog has its name");
+    pc.server.release("tests/app", &[(V2, &app("app", V2))]);
+    pc.releases("app").unwrap();
+    assert_eq!(advice(), Advice::Newer(V2));
+    pc.install("app").unwrap();
+    assert_eq!(pc.vlyget.status("app").unwrap().app.active.source, Some(repo("app")));
 }
 
 #[test]
 fn only_https() {
     for url in ["http://example.com/a.vly", "ftp://example.com/a", "file:///c:/a", "http://127.0.0.1.example.com:80/"] {
-        let bytes = sign_catalog(&testkit::catalog(1, 30, vec![listed("app", &[(V1, url, b"x", None)])]), &CATALOG_KEY);
-        assert!(Catalog::open(&bytes, &Trust::built_in()).is_err(), "{url}");
         let get = vlyget_core::windows::http::get(url, 100, &mut Vec::new(), &mut |_| true);
         assert_eq!(get.unwrap_err().kind, Kind::Network, "{url}");
     }
 }
 
+fn read(json: &serde_json::Value) -> Result<Catalog, Error> {
+    Catalog::read(json.to_string().as_bytes())
+}
+
 #[test]
 fn entries_that_make_no_sense() {
-    let url = "https://example.com/1.vly";
-    let good = listed("app", &[(V1, url, b"x", None), (V2, url, b"y", None)]);
-    let is_fine = |apps: Vec<Listed>| testkit::catalog(1, 30, apps).check().is_ok();
-    assert!(is_fine(vec![good.clone()]));
-    assert!(!is_fine(vec![good.clone(), good.clone()]), "twice");
-    let change = |change: &dyn Fn(&mut Listed)| {
-        let mut app = good.clone();
-        change(&mut app);
-        is_fine(vec![app])
-    };
-    assert!(!change(&|app| app.latest = Some(V1)));
-    assert!(!change(&|app| app.latest = None));
-    assert!(!change(&|app| app.versions.reverse()));
-    assert!(!change(&|app| app.versions.clear()));
-    assert!(!change(&|app| app.versions[0].withdrawn = Some("why".into())), "the newest one is still that");
-    assert!(!change(&|app| app.id = "../x".into()));
-    assert!(!change(&|app| app.name = "a\u{202e}b".into()));
+    let good: serde_json::Value = serde_json::from_slice(&testkit::catalog(&[listed("app"), listed("two")])).unwrap();
+    assert!(read(&good).is_ok());
+    for (name, value) in [
+        ("id", "../x"),
+        ("id", "two"),
+        ("name", "a\u{202e}b"),
+        ("description", ""),
+        ("repo", "https://github.com/tests/TWO"),
+        ("repo", "https://example.com/a/b"),
+        ("repo", "https://github.com/tests"),
+        ("blocked", ""),
+    ] {
+        let mut json = good.clone();
+        json["apps"][0][name] = value.into();
+        assert!(read(&json).is_err(), "{name}: {value:?}");
+    }
+    let mut json = good.clone();
+    json["apps"][0]["blockedVersions"] = serde_json::json!({ "1.0": "why" });
+    assert!(read(&json).is_err());
     // Something new in a later version doesn't cut off this one.
-    let mut json = serde_json::to_value(testkit::catalog(1, 30, vec![good])).unwrap();
+    let mut json = good;
     json["apps"][0]["new"] = "x".into();
-    let key = testkit::public(&CATALOG_KEY);
-    let seal = |json: &serde_json::Value| {
-        let sign = |bytes: &[u8]| testkit::sign(&CATALOG_KEY, bytes);
-        vlyget_core::envelope::seal(vlyget_core::trust::Purpose::Catalog, &key, json.to_string().as_bytes(), sign)
-    };
-    assert!(Catalog::open(&seal(&json), &Trust::built_in()).is_ok());
+    assert!(read(&json).is_ok());
     json["schema"] = 2.into();
-    assert!(Catalog::open(&seal(&json), &Trust::built_in()).is_err());
+    assert!(read(&json).is_err());
+}
+
+/// What everyone gets once it's merged.
+#[test]
+fn our_own_catalog_is_good() {
+    let catalog = Catalog::read(include_bytes!("../../../catalog.json")).unwrap();
+    assert_eq!(catalog.app("vlyget").unwrap().repo, vlyget_core::places::own_repo());
 }
 
 /// So that nobody forgets the schema when something is added.
 #[test]
 fn the_schema_has_the_same_fields() {
-    let mut app = listed("app", &[(V1, "https://example.com/1.vly", b"x", Some("why"))]);
-    let url = "https://example.com/1.exe".to_string();
-    app.versions[0].exe = Some(vlyget_core::catalog::Program { url, size: 1, sha256: "ab".repeat(32) });
-    let ours = serde_json::to_value(testkit::catalog(1, 30, vec![app])).unwrap();
+    let mut app = listed("app");
+    app.blocked = Some("why".into());
+    app.blocked_versions.insert(V1, "why".into());
+    let ours: serde_json::Value = serde_json::from_slice(&testkit::catalog(&[app])).unwrap();
     let schema: serde_json::Value =
         serde_json::from_str(include_str!("../../../docs/schema/catalog.schema.json")).unwrap();
-    let same = |ours: &serde_json::Value, schema: &serde_json::Value| {
-        let names = |value: &serde_json::Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-        assert_eq!(names(ours), names(&schema["properties"]));
-    };
-    same(&ours, &schema);
-    let app = &schema["properties"]["apps"]["items"];
-    same(&ours["apps"][0], app);
-    let release = &app["properties"]["versions"]["items"];
-    same(&ours["apps"][0]["versions"][0], release);
-    same(&ours["apps"][0]["versions"][0]["exe"], &release["properties"]["exe"]);
+    let names = |value: &serde_json::Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(names(&ours["apps"][0]), names(&schema["properties"]["apps"]["items"]["properties"]));
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
 
+    /// It may still be fine, but it can't panic.
     #[test]
-    fn random_catalogs(bytes in prop::collection::vec(any::<u8>(), 0..400)) {
-        prop_assert!(Catalog::open(&bytes, &Trust::built_in()).is_err());
-        prop_assert!(Catalog::open(&[&b"VLYCAT\x01\x00"[..], &bytes].concat(), &Trust::built_in()).is_err());
-    }
-
-    /// Signed, so that the damage gets to the parser. It may still be fine, but it can't panic.
-    #[test]
-    fn random_damage_that_is_signed(changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8)) {
-        let app = listed("app", &[(V1, "https://example.com/1.vly", b"x", None)]);
-        let mut json = serde_json::to_vec(&testkit::catalog(1, 30, vec![app])).unwrap();
+    fn random_damage(changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8)) {
+        let mut json = testkit::catalog(&[listed("app")]);
         for (index, byte) in changes {
             let index = index.index(json.len());
             json[index] = byte;
         }
-        let key = testkit::public(&CATALOG_KEY);
-        let sign = |bytes: &[u8]| testkit::sign(&CATALOG_KEY, bytes);
-        let bytes = vlyget_core::envelope::seal(vlyget_core::trust::Purpose::Catalog, &key, &json, sign);
-        let _ = Catalog::open(&bytes, &Trust::built_in());
+        let _ = Catalog::read(&json);
+        let _ = vlyget_core::github::read_releases(&json);
     }
 }

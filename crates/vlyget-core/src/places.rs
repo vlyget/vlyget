@@ -1,6 +1,7 @@
 //! Where everything goes. Tests have all of it somewhere else.
 
 use crate::error::{Doing, Result};
+use crate::github::Repo;
 use std::path::{Path, PathBuf};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
@@ -8,17 +9,23 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::GUID;
 
-/// Where the signed catalog is published.
-pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/vlyget/vlyget/master/catalog/catalog.vlycat";
+/// Where the catalog is.
+pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/vlyget/vlyget/master/catalog.json";
+/// What answers which releases a repository has.
+pub const GITHUB: &str = "https://api.github.com";
 /// The installer of the newest version.
 pub const INSTALLER_URL: &str = "https://github.com/vlyget/vlyget/releases/latest/download/install.ps1";
-/// Whether this was built for tests, and so trusts the test keys.
+/// Whether this was built for tests, and so only works in a folder for them.
 pub const IS_FOR_TESTS: bool = cfg!(feature = "test-hooks");
 /// VlyGet is a package too.
 pub const OWN_ID: &str = "vlyget";
 pub const LAUNCHER: &str = "vlyget-launcher.exe";
 /// What opens a `.vly`.
 pub const WINDOW: &str = "vlyget-window.exe";
+
+pub fn own_repo() -> Repo {
+    Repo { owner: "vlyget".into(), name: "vlyget".into() }
+}
 
 #[derive(Debug, Clone)]
 pub struct Places {
@@ -33,6 +40,7 @@ pub struct Places {
     /// Whether this is the real PC, and not a test.
     pub is_real: bool,
     pub catalog_url: String,
+    pub github: String,
     /// This VlyGet, for Windows' list of installed apps if no VlyGet is installed.
     pub exe: PathBuf,
 }
@@ -61,7 +69,8 @@ impl Places {
             let (folder, registry) = (variable("VLYGET_TEST_HOME")?, variable("VLYGET_TEST_REGISTRY")?);
             let exe = std::env::current_exe().doing(|| "find this program".into())?;
             let catalog_url = std::env::var("VLYGET_TEST_CATALOG").unwrap_or("http://127.0.0.1:1/".into());
-            Ok(Self { exe, catalog_url, ..crate::testkit::places_in(folder.as_ref(), &registry) })
+            let github = std::env::var("VLYGET_TEST_GITHUB").unwrap_or("http://127.0.0.1:1".into());
+            Ok(Self { exe, catalog_url, github, ..crate::testkit::places_in(folder.as_ref(), &registry) })
         }
         #[cfg(not(feature = "test-hooks"))]
         Self::real()
@@ -77,6 +86,7 @@ impl Places {
             registry: String::new(),
             is_real: true,
             catalog_url: CATALOG_URL.into(),
+            github: GITHUB.into(),
             exe: std::env::current_exe().doing(|| "find this program".into())?,
         })
     }
@@ -90,7 +100,7 @@ impl Places {
     pub fn version(&self, id: &str, version: crate::Version) -> PathBuf {
         self.app(id).join(version.to_string())
     }
-    /// The signed `.vly` of an app that updates itself.
+    /// The `.vly` of an app that updates itself.
     pub fn kept_package(&self, id: &str, version: crate::Version) -> PathBuf {
         self.app(id).join("packages").join(format!("{version}.vly"))
     }
@@ -114,12 +124,13 @@ impl Places {
     pub fn downloads(&self) -> PathBuf {
         self.root.join("downloads")
     }
-    /// The last catalog that was accepted, as it was signed.
+    /// The last good catalog.
     pub fn catalog(&self) -> PathBuf {
-        self.root.join("catalog.vlycat")
+        self.root.join("catalog.json")
     }
-    pub fn catalog_state(&self) -> PathBuf {
-        self.root.join("catalog-state.json")
+    /// What GitHub said about the apps that are installed.
+    pub fn releases(&self) -> PathBuf {
+        self.root.join("releases.json")
     }
     pub fn lock(&self) -> PathBuf {
         self.root.join("lock")
