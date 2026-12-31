@@ -78,7 +78,9 @@ pub fn unregister(places: &Places, txn: &mut Transaction) -> Result<()> {
     if is_changed {
         txn.observer.warn("How .vly files are opened was changed by something else, so that was left alone.");
     }
-    txn.value(&others, TYPE, None)?;
+    if registry::read(&others, TYPE).ok().flatten() == Some(Value::text("")) {
+        txn.value(&others, TYPE, None)?;
+    }
     if registry::read(&extension, "").ok().flatten() == Some(Value::text(TYPE)) {
         txn.value(&extension, "", None)?;
     }

@@ -135,5 +135,8 @@ fn get(vlyget: &VlyGet, id: &str, version: Version, observer: &mut dyn Observer)
     let gone = || Error::new(Kind::NotFound, format!("The catalog no longer has {id} {version}."), "Try again later.");
     let app = catalog.app(id).ok_or_else(gone)?;
     let release = app.latest.and_then(|latest| app.release(latest)).ok_or_else(gone)?;
-    vlyget.download(app, release, observer)
+    let download = vlyget.download(app, release, observer)?;
+    // It's only shown if it can be installed.
+    download.package.check()?;
+    Ok(download)
 }
