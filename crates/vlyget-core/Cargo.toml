@@ -1,0 +1,45 @@
+[package]
+name = "vlyget-core"
+description = "Packages, the catalog and installing, without any printing or UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Trusts the test keys, allows http://127.0.0.1 and has the helpers for tests. A release build with
+# this fails, see build.rs.
+test-hooks = []
+
+[dependencies]
+ed25519-dalek = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+zstd = { workspace = true }
+
+[dependencies.windows]
+version = "0.62.2"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[dev-dependencies]
+proptest = { workspace = true }
+vlyget-core = { path = ".", features = ["test-hooks"] }
+
+[lints]
+workspace = true

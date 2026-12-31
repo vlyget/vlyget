@@ -1,0 +1,116 @@
+//! Where everything goes. Tests have all of it somewhere else.
+
+use crate::error::{Doing, Result};
+use std::path::{Path, PathBuf};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Shell::{
+    FOLDERID_LocalAppData, FOLDERID_Programs, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+};
+use windows::core::GUID;
+
+/// VlyGet is a package too.
+pub const OWN_ID: &str = "vlyget";
+pub const LAUNCHER: &str = "vlyget-launcher.exe";
+
+#[derive(Debug, Clone)]
+pub struct Places {
+    /// `%LOCALAPPDATA%\VlyGet`
+    pub root: PathBuf,
+    /// The user's own part of the Start menu.
+    pub programs: PathBuf,
+    pub roaming: PathBuf,
+    pub local: PathBuf,
+    /// Comes before every key in HKEY_CURRENT_USER. Only tests have one.
+    pub registry: String,
+    /// Whether this is the real PC, and not a test.
+    pub is_real: bool,
+    /// This VlyGet, for Windows' list of installed apps if no VlyGet is installed.
+    pub exe: PathBuf,
+}
+
+fn known(id: &GUID) -> Result<PathBuf> {
+    unsafe {
+        let text = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).doing(|| "find your folders".into())?;
+        let path = String::from_utf16_lossy(text.as_wide());
+        CoTaskMemFree(Some(text.0.cast()));
+        Ok(path.into())
+    }
+}
+
+impl Places {
+    pub fn real() -> Result<Self> {
+        let local = known(&FOLDERID_LocalAppData)?;
+        Ok(Self {
+            root: local.join("VlyGet"),
+            programs: known(&FOLDERID_Programs)?,
+            roaming: known(&FOLDERID_RoamingAppData)?,
+            local,
+            registry: String::new(),
+            is_real: true,
+            exe: std::env::current_exe().doing(|| "find this program".into())?,
+        })
+    }
+
+    pub fn app(&self, id: &str) -> PathBuf {
+        self.root.join("apps").join(id)
+    }
+    pub fn current(&self, id: &str) -> PathBuf {
+        self.app(id).join("current")
+    }
+    pub fn version(&self, id: &str, version: crate::Version) -> PathBuf {
+        self.app(id).join(version.to_string())
+    }
+    /// The signed `.vly` of an app that updates itself.
+    pub fn kept_package(&self, id: &str, version: crate::Version) -> PathBuf {
+        self.app(id).join("packages").join(format!("{version}.vly"))
+    }
+    /// On the PATH.
+    pub fn commands(&self) -> PathBuf {
+        self.root.join("commands")
+    }
+    pub fn work(&self) -> PathBuf {
+        self.root.join("work")
+    }
+    /// What an app left in its own folder that wasn't from its package.
+    pub fn kept_files(&self, id: &str) -> PathBuf {
+        self.root.join("kept").join(id)
+    }
+    pub fn record(&self) -> PathBuf {
+        self.root.join("installed.json")
+    }
+    pub fn journal(&self) -> PathBuf {
+        self.root.join("pending.json")
+    }
+    pub fn lock(&self) -> PathBuf {
+        self.root.join("lock")
+    }
+
+    pub fn key(&self, path: &str) -> String {
+        format!("{}{path}", self.registry)
+    }
+    pub fn uninstall_keys(&self) -> String {
+        self.key("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
+    }
+    pub fn uninstall_key(&self, id: &str) -> String {
+        format!("{}\\VlyGet.{id}", self.uninstall_keys())
+    }
+    pub fn environment_key(&self) -> String {
+        self.key("Environment")
+    }
+    pub fn run_key(&self) -> String {
+        self.key("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
+    }
+
+    /// What Windows should start to change something: the installed VlyGet, or else this one.
+    pub fn vlyget(&self) -> PathBuf {
+        let installed = self.current(OWN_ID).join("vlyget.exe");
+        if installed.exists() { installed } else { self.exe.clone() }
+    }
+
+    /// What the launchers in the commands folder are copies of.
+    pub fn launcher(&self) -> PathBuf {
+        let beside = |exe: &Path| exe.with_file_name(LAUNCHER);
+        let installed = self.current(OWN_ID).join(LAUNCHER);
+        if installed.exists() { installed } else { beside(&self.exe) }
+    }
+}
