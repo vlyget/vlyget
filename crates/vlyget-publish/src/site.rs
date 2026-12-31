@@ -2,7 +2,8 @@
 
 use crate::catalog::{icon_path, read_signed};
 use std::path::Path;
-use vlyget_core::catalog::{Catalog, Listed};
+use vlyget_core::catalog::{Catalog, Listed, Release};
+use vlyget_core::places::{INSTALLER_URL, OWN_ID};
 use vlyget_core::{Error, Kind, Result};
 
 /// Shows that a folder is one of these, and can be made again.
@@ -112,6 +113,40 @@ fn index(catalog: &Catalog, folder: &Path) -> String {
     layout("Apps by vlyth", "Windows apps by vlyth, installed and updated with VlyGet.", "", &content)
 }
 
+/// For someone without VlyGet. The names of apps after it are installed as well, which `| iex` can't do.
+fn first_command(app: &Listed) -> String {
+    if app.id == OWN_ID {
+        format!("irm {INSTALLER_URL} | iex")
+    } else {
+        format!("& ([scriptblock]::Create((irm {INSTALLER_URL}))) {}", app.id)
+    }
+}
+
+/// Every way to get it.
+fn install(app: &Listed, release: &Release) -> String {
+    let name = escape(&app.name);
+    let command = |text: &str, command: &str| format!("<p>{text}</p>\n<pre><code>{}</code></pre>\n", escape(command));
+    let title = "<h2>Install</h2>\n";
+    if app.id == OWN_ID {
+        let first = command("Open PowerShell and run this:", &first_command(app));
+        return format!("{title}{first}{}", command("If you already have it:", "vlyget self-update"));
+    }
+    let known = command("If you have VlyGet, in a terminal:", &format!("vlyget install {}", app.id));
+    let text = format!("If you don't, open PowerShell and run this. It installs VlyGet, and then {name}:");
+    let new = command(&text, &first_command(app));
+    let link = |url: &str, what: &str, size: u64, note: &str| {
+        let version = release.version;
+        format!("<li><a href=\"{}\">{name} {version} as {what}</a> ({}). {note}</li>\n", escape(url), crate::size(size))
+    };
+    let note = "Double-click it if you have VlyGet, also without internet.";
+    let mut links = link(&release.url, "a .vly package", release.size, note);
+    if let Some(exe) = &release.exe {
+        let note = "It runs without being installed, and VlyGet doesn't update it.";
+        links.push_str(&link(&exe.url, "an .exe", exe.size, note));
+    }
+    format!("{title}{known}{new}<p>Or download it:</p>\n<ul>\n{links}</ul>\n")
+}
+
 fn page(app: &Listed, folder: &Path) -> String {
     let name = escape(&app.name);
     let mut content = format!(
@@ -121,21 +156,17 @@ fn page(app: &Listed, folder: &Path) -> String {
         escape(&app.description),
     );
     match app.latest.and_then(|latest| app.release(latest)) {
-        Some(release) => content.push_str(&format!(
-            "<h2>Install</h2>\n<p>With VlyGet, in a terminal:</p>\n<pre><code>vlyget install {}</code></pre>\n\
-             <p>Or download <a href=\"{}\">{name} {} (.vly, {})</a>, and install it without going online:</p>\n\
-             <pre><code>vlyget install {}</code></pre>\n\
-             <h2>This version</h2>\n<dl>\n<dt>Version</dt><dd>{}</dd>\n<dt>Released</dt><dd>{}</dd>\n\
-             <dt>SHA-256</dt><dd class=\"hash\"><code>{}</code></dd>\n",
-            app.id,
-            escape(&release.url),
-            release.version,
-            crate::size(release.size),
-            escape(&file_name(&release.url)),
-            release.version,
-            release.released,
-            release.sha256,
-        )),
+        Some(release) => {
+            content.push_str(&install(app, release));
+            content.push_str(&format!(
+                "<h2>This version</h2>\n<dl>\n<dt>Version</dt><dd>{}</dd>\n<dt>Released</dt><dd>{}</dd>\n\
+                 <dt>SHA-256</dt><dd class=\"hash\"><code>{}</code> (.vly)</dd>\n",
+                release.version, release.released, release.sha256,
+            ));
+            if let Some(exe) = &release.exe {
+                content.push_str(&format!("<dt></dt><dd class=\"hash\"><code>{}</code> (.exe)</dd>\n", exe.sha256));
+            }
+        }
         None => {
             content.push_str("<p class=\"warn\">Every version was withdrawn, so it can't be installed now.</p>\n<dl>\n")
         }
@@ -168,12 +199,6 @@ fn page(app: &Listed, folder: &Path) -> String {
          <footer>VlyGet checks that a package was signed by vlyth. That isn't Windows code signing, so Windows may still warn about an app.</footer>\n"
     ));
     layout(&format!("{} for Windows", app.name), &app.description, "../", &content)
-}
-
-/// What the browser calls it.
-fn file_name(url: &str) -> String {
-    let path = url.split(['?', '#']).next().unwrap_or_default();
-    path.rsplit('/').next().filter(|name| name.ends_with(".vly")).unwrap_or("FILE.vly").into()
 }
 
 #[cfg(test)]

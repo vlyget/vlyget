@@ -2,10 +2,31 @@
 
 Everything is signed on your PC. `vlyget-publish` never uploads anything. It says what to upload, and where.
 
-Before the first time, [create the keys](keys.md) and make sure that the
-[address of the catalog](decisions.md#the-catalog) is public.
+## Before the first release
 
-## A new version
+1. [Create the keys](keys.md), make backups, and add the public halves to `crates/vlyget-core/trusted-keys.txt`.
+2. Make the repository `vlyth-exe/vlyget` public. The catalog and the installer are downloaded from there.
+3. Look at `.github/workflows/check.yml`, and run it if you want to. It only builds and tests.
+4. Release VlyGet itself, as below. Its first catalog needs `--serial 1`.
+5. Try the installer on a PC or a virtual machine with Smart App Control turned on, to know what people will see.
+
+## A new version of VlyGet
+
+1. Change `version` in `Cargo.toml`, and commit that.
+2. Build everything. This asks for the passphrase of your package key:
+
+   ```powershell
+   .\packaging\build-release.ps1 -Key "$HOME\Keys\package-2027.vlykey"
+   ```
+
+3. **You upload** the three files in `dist` to a GitHub release called `v` and the version. The names have to stay as
+   they are. Mark it as the latest release, because that's where `install.ps1` is downloaded from.
+4. Go on with step 3 below, with the address that the script printed.
+
+The installer has the SHA-256 of its download in it, so it only installs exactly this version. Everyone who
+already has VlyGet gets the new one with `vlyget self-update` or `vlyget update --all`.
+
+## A new version of an app
 
 1. Build the app, then pack it. `--version` takes the place of the version in `vlyget.json`, so a script can set it.
 
@@ -21,7 +42,9 @@ Before the first time, [create the keys](keys.md) and make sure that the
    vlyget-publish add https://github.com/driftglass-tb/driftglass/releases/download/v0.6.1/driftglass-0.6.1.vly
    ```
 
-   For a new app, also say how people find it: `--keywords "dock,taskbar"`.
+   - For a new app, also say how people find it: `--keywords "dock,taskbar"`.
+   - If you also publish the `.exe` on its own, add `--exe` and its address. The website then links to it. It has
+     to be exactly the file that's in the package.
 
 4. Sign the catalog. This shows everything that changed. Read it, then type `yes`.
 

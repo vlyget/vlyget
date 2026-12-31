@@ -50,7 +50,7 @@ pub enum Action {
     Settings,
 }
 
-const PLAIN: Options = Options { force: false, older: false, repair: false, keep_both: false };
+const PLAIN: Options = Options { force: false, older: false, repair: false, keep_both: false, keep_apps: false };
 const OLDER: Options = Options { older: true, ..PLAIN };
 const REPAIR: Options = Options { repair: true, ..PLAIN };
 

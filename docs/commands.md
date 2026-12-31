@@ -15,13 +15,16 @@ vlyget export FILE             Save which apps are installed, with their pins
 vlyget import FILE             Install the apps from such a list
 vlyget inspect FILE.vly        Check a file and show what's in it
 vlyget unpack FILE.vly FOLDER  Get the files out without installing them
+vlyget doctor [--fix]          Look for problems, and repair what's safe to repair
+vlyget self-update             Update VlyGet itself
 ```
 
 `vlyget help` lists the options. An option that a command doesn't have is an error, and isn't ignored.
 
 VlyGet only asks if there's a person at an interactive terminal. Otherwise it stops with exit code 5
 and says which option answers the question. `--yes` agrees to the ordinary questions, but not to
-going back to an older version, ending an app or keeping two copies. Those have their own options.
+going back to an older version, ending an app, keeping two copies, or removing VlyGet while it has other apps
+installed. Those have their own options.
 
 ## A new PC
 
@@ -49,6 +52,28 @@ that doesn't work, they use the last good one and say so. `refresh` always gets 
 If an installed version was withdrawn, `list`, `info` and `update` say so and which version to use instead. VlyGet
 never changes it by itself. If the newest good version is older, going back needs `--allow-older`.
 
+## VlyGet itself
+
+VlyGet is a package too, called `vlyget`. So `update --all`, `rollback vlyget` and `install vlyget --repair` work for
+it as for any app, also while it's running. `self-update` is short for `update vlyget`.
+
+`uninstall vlyget` stops if there are other apps, unless you use `--keep-apps`. Those then still work, with their
+shortcuts and commands. VlyGet's record of them stays, so if you install it again, it knows them.
+
+## Doctor
+
+`doctor` looks at the record, interrupted changes, the catalog, the PATH, and for each app at its files, `current`,
+its shortcut, its commands, its entry in Windows' installed apps, `.vly` files and withdrawn versions. It changes nothing.
+
+`--fix` puts back what VlyGet had made and is missing or out of date, undoes interrupted changes, brings back a damaged
+record from its copy, and gets a new catalog. It never:
+
+- replaces an app's files. For that it shows the command, such as `vlyget install driftglass --repair`
+- touches something that another program or you changed. That's shown, and the rest is still repaired
+- removes an app, or changes its version
+
+If you deleted an app's shortcut on purpose, `--fix` brings it back.
+
 ## Exit codes
 
 | Code | `error.code` | Meaning |
@@ -64,9 +89,10 @@ never changes it by itself. If the newest good version is older, going back need
 | 8 | `app-running` | The app didn't close |
 | 9 | `withdrawn` | That version was withdrawn, so it can't be installed |
 | 10 | `conflict` | It's already installed, newer, or something else is in the way |
+| 11 | `problems` | `doctor` found problems that are still there |
 | 12 | `cancelled` | You said no |
 
-11 is kept for `doctor`. A code never changes its meaning. If several apps failed in the same way, that's the
+A code never changes its meaning. If several apps failed in the same way, that's the
 code. If they failed in different ways, it's 1.
 
 ## JSON
@@ -96,6 +122,8 @@ Every answer has `ok` and `warnings`. If `ok` is false, there's also:
 | `info` | `app` as in `list`, and `details`, which is the [header](format.md). If it isn't installed: `listed`, which is its entry in the [catalog](format.md#the-catalog) |
 | `inspect` | `trusted`, `signedBy`, `sha256`, `size`, `details` |
 | `unpack` | `folder` |
+| `self-update` | As `update vlyget` |
+| `doctor` | `findings` and `fixed`, each with `about`, `what`, `advice`, `canFix`, `isProblem` |
 
 `version` is what's really there, and null if that isn't known. `installedVersion` is what VlyGet
 installed. They differ if the app updated itself.

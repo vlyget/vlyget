@@ -40,6 +40,9 @@ itself and rolls back with VlyGet. Checked with 0.6.0 (`0d23e99`).
 2. **Attach the `.vly` to each release**, next to the `.exe`. The release workflow can't make it, because
    signing happens on your PC. `src/update.rs` ignores files it doesn't know, so older versions keep working.
 
+   Pack the `driftglass.exe` that the workflow attached, and not one that you built yourself. Then the website can
+   link to it with `vlyget-publish add … --exe …`, which needs the two to be the same file.
+
 ## Should be fixed
 
 3. **Turn off "Start at login" before being removed.** The current uninstaller removes that `Run` entry if it

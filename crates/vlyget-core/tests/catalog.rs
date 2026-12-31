@@ -184,7 +184,7 @@ fn withdrawn_versions() {
     std::fs::write(&path, &two).unwrap();
     let package = pc.vlyget.open(&path).unwrap();
     pc.server.remove("catalog.vlycat");
-    let all = Options { force: true, older: true, repair: true, keep_both: true };
+    let all = Options { force: true, older: true, repair: true, keep_both: true, keep_apps: false };
     assert_eq!(pc.vlyget.install(&package, all, &mut Silent).unwrap_err().kind, Kind::Withdrawn);
 
     // One that's already installed stays, and is known to be withdrawn.
@@ -262,7 +262,9 @@ fn entries_that_make_no_sense() {
 /// So that nobody forgets the schema when something is added.
 #[test]
 fn the_schema_has_the_same_fields() {
-    let app = listed("app", &[(V1, "https://example.com/1.vly", b"x", Some("why"))]);
+    let mut app = listed("app", &[(V1, "https://example.com/1.vly", b"x", Some("why"))]);
+    let url = "https://example.com/1.exe".to_string();
+    app.versions[0].exe = Some(vlyget_core::catalog::Program { url, size: 1, sha256: "ab".repeat(32) });
     let ours = serde_json::to_value(testkit::catalog(1, 30, vec![app])).unwrap();
     let schema: serde_json::Value =
         serde_json::from_str(include_str!("../../../docs/schema/catalog.schema.json")).unwrap();
@@ -273,7 +275,9 @@ fn the_schema_has_the_same_fields() {
     same(&ours, &schema);
     let app = &schema["properties"]["apps"]["items"];
     same(&ours["apps"][0], app);
-    same(&ours["apps"][0]["versions"][0], &app["properties"]["versions"]["items"]);
+    let release = &app["properties"]["versions"]["items"];
+    same(&ours["apps"][0]["versions"][0], release);
+    same(&ours["apps"][0]["versions"][0]["exe"], &release["properties"]["exe"]);
 }
 
 proptest! {

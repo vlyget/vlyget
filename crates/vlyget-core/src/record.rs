@@ -106,7 +106,7 @@ impl Record {
         Self::parse(&json).map_err(|problem| {
             Error::failed(
                 format!("The record of installed apps, {}, {problem}.", path.display()),
-                "A copy from before the last change is next to it, as installed.json.bak.",
+                "Run: vlyget doctor --fix",
             )
         })
     }
@@ -125,12 +125,11 @@ impl Record {
 
     pub fn write(&self, places: &Places) -> Result<()> {
         let path = places.record();
-        if path.exists() {
-            // In case something else damages it. VlyGet itself never leaves it half written.
-            let _ = std::fs::copy(&path, path.with_extension("json.bak"));
-        }
         let json = serde_json::to_vec_pretty(self).doing(|| "write the record of installed apps".into())?;
-        write_file(&path, &json).doing(|| format!("write {}", path.display()))
+        write_file(&path, &json).doing(|| format!("write {}", path.display()))?;
+        // For `doctor --fix`, in case something else damages it. VlyGet never leaves it half written.
+        let _ = write_file(&path.with_extension("json.bak"), &json);
+        Ok(())
     }
 
     pub fn app(&self, id: &str) -> Result<&App> {

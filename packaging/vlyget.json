@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "id": "vlyget",
+  "name": "VlyGet",
+  "version": "0.1.0",
+  "description": "Installs and updates vlyth's Windows apps",
+  "license": "MIT",
+  "homepage": "https://github.com/vlyth-exe/vlyget",
+  "files": [
+    "vlyget.exe",
+    "vlyget-launcher.exe",
+    "vlyget-window.exe"
+  ],
+  "run": "vlyget.exe",
+  "arch": "x64",
+  "minWindows": "11",
+  "changes": [
+    "Goes online for the catalog, and to download the apps you install"
+  ],
+  "look": {
+    "icon": "assets/icon.png",
+    "accent": "#0284c7",
+    "banner": null
+  },
+  "setup": {
+    "commands": {
+      "vlyget": "vlyget.exe"
+    }
+  }
+}

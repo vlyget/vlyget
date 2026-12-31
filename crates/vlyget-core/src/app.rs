@@ -4,7 +4,7 @@ use crate::catalog::Advice;
 use crate::error::Result;
 use crate::events::Observer;
 use crate::package::{Package, hash_file};
-use crate::places::Places;
+use crate::places::{OWN_ID, Places};
 use crate::record::{App, Lock, Record, not_installed};
 use crate::setup::windows_path;
 use crate::transaction;
@@ -104,7 +104,8 @@ impl VlyGet {
 
     pub(crate) fn status_of(&self, id: &str, app: App) -> Status {
         let actual = self.actual(id, &app);
-        let is_running = !process::inside(&self.places.app(id)).is_empty();
+        // VlyGet doesn't have to close to be changed.
+        let is_running = id != OWN_ID && !process::inside(&self.places.app(id)).is_empty();
         let advice = Advice::NotListed;
         let mut status = Status { id: id.into(), app, actual, is_running, advice };
         status.advice = self.advice(id, status.version().unwrap_or(status.app.active.version));

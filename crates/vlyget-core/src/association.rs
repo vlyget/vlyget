@@ -6,6 +6,7 @@
 use crate::error::{Doing, Result};
 use crate::header::Header;
 use crate::places::{OWN_ID, Places, WINDOW};
+use crate::setup::State;
 use crate::transaction::Transaction;
 use crate::windows::registry::{self, Hive, Value};
 
@@ -35,25 +36,54 @@ fn type_keys(places: &Places) -> [(String, Vec<(&'static str, Value)>); 4] {
 
 pub fn register(places: &Places, txn: &mut Transaction) -> Result<()> {
     for (key, values) in type_keys(places) {
-        txn.key(&key, Some(&values))?;
+        // What something else changed since stays like that.
+        let is_missing = |(name, _): &(&str, Value)| !matches!(registry::read(&key, name), Ok(Some(_)));
+        let missing: Vec<_> = values.into_iter().filter(is_missing).collect();
+        if !missing.is_empty() {
+            txn.key(&key, Some(&missing))?;
+        }
     }
     let extension = places.classes_key(EXTENSION);
-    // Another program may have made itself the usual one for these files, for this user or for everyone. One for
-    // everyone would be hidden by ours.
-    let mut usual = vec![registry::read(&extension, "")];
-    if places.is_real {
-        usual.push(registry::read_from(Hive::Machine, &format!("Software\\Classes\\{EXTENSION}"), ""));
-    }
-    let mut is_free = true;
-    for usual in usual {
-        let usual = usual.doing(|| "read the type of .vly files".into())?.and_then(|usual| usual.as_text());
-        is_free &= usual.is_none_or(|usual| usual.is_empty() || usual == TYPE);
-    }
-    if is_free {
+    if usual(places)? == State::Missing {
         txn.key(&extension, Some(&[("", Value::text(TYPE))]))?;
     }
     // This puts VlyGet in "Open with" in any case.
-    txn.key(&format!("{extension}\\OpenWithProgids"), Some(&[(TYPE, Value::text(""))]))
+    let others = format!("{extension}\\OpenWithProgids");
+    if registry::read(&others, TYPE).ok().flatten().is_none() {
+        txn.key(&others, Some(&[(TYPE, Value::text(""))]))?;
+    }
+    Ok(())
+}
+
+/// Whether these files are opened by our type: as this user's setting says, or else the one for everyone. One for
+/// everyone would be hidden by ours, so that counts too.
+fn usual(places: &Places) -> Result<State> {
+    let what = || "read the type of .vly files".into();
+    match registry::read(&places.classes_key(EXTENSION), "").doing(what)? {
+        Some(own) if own == Value::text(TYPE) => return Ok(State::Good),
+        // Even one that's empty or isn't text was put there by someone.
+        Some(_) => return Ok(State::Theirs),
+        None if !places.is_real => return Ok(State::Missing),
+        None => {}
+    }
+    let everyone = registry::read_from(Hive::Machine, &format!("Software\\Classes\\{EXTENSION}"), "").doing(what)?;
+    Ok(if everyone.is_none() { State::Missing } else { State::Theirs })
+}
+
+/// For `doctor`.
+pub fn examine(places: &Places) -> State {
+    let others = places.classes_key(&format!("{EXTENSION}\\OpenWithProgids"));
+    let mut is_complete = true;
+    for (key, values) in type_keys(places).into_iter().chain([(others, vec![(TYPE, Value::text(""))])]) {
+        for (name, value) in values {
+            match registry::read(&key, name) {
+                Ok(Some(found)) if found != value => return State::Theirs,
+                Ok(Some(_)) => {}
+                _ => is_complete = false,
+            }
+        }
+    }
+    if is_complete { usual(places).unwrap_or(State::Theirs) } else { State::Missing }
 }
 
 /// Takes away what `register` made, and leaves everything else.

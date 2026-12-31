@@ -13,7 +13,9 @@ use std::path::Path;
 use std::process::ExitCode;
 use vlyget_core::app::{Actual, Status};
 use vlyget_core::catalog::{Advice, Catalog};
+use vlyget_core::doctor::Finding;
 use vlyget_core::install::{Installed, Options};
+use vlyget_core::places::OWN_ID;
 use vlyget_core::{Error, Kind, Places, Result, Version, VlyGet, online};
 
 fn main() -> ExitCode {
@@ -48,7 +50,9 @@ fn run(args: &Args, screen: &mut Screen) -> Result<()> {
         return Ok(());
     }
     let vlyget = VlyGet::new(Places::find()?);
-    if ["install", "update", "import", "uninstall", "rollback"].contains(&args.command.as_str()) && !args.dry_run {
+    if ["install", "update", "self-update", "import", "uninstall", "rollback"].contains(&args.command.as_str())
+        && !args.dry_run
+    {
         vlyget.recover(screen)?;
     }
     let first = || args.values.first().map(String::as_str).unwrap_or_default();
@@ -64,7 +68,9 @@ fn run(args: &Args, screen: &mut Screen) -> Result<()> {
             }
             jobs::run(&vlyget, args, jobs, screen).map(|_| ())
         }
-        "update" => update(&vlyget, args, screen),
+        "update" => update(&vlyget, args, args.values.first().map(String::as_str), screen),
+        "self-update" => self_update(&vlyget, args, screen),
+        "doctor" => doctor(&vlyget, args.fix, screen),
         "search" => search(&vlyget, &args.values.join(" "), screen),
         "refresh" => refresh(&vlyget, screen),
         "pin" => pin(&vlyget, first(), true, screen),
@@ -82,16 +88,17 @@ fn run(args: &Args, screen: &mut Screen) -> Result<()> {
 }
 
 /// Shows what's newer, or installs it.
-fn update(vlyget: &VlyGet, args: &Args, screen: &mut Screen) -> Result<()> {
+fn update(vlyget: &VlyGet, args: &Args, only: Option<&str>, screen: &mut Screen) -> Result<()> {
     let catalog = vlyget.recent_catalog(screen)?;
-    let only = args.values.first();
-    let installed = match only {
+    let mut installed = match only {
         Some(id) => vec![vlyget.status(id)?],
         None => vlyget.list()?,
     };
     if let Some(id) = only.filter(|id| catalog.app(id).is_none()) {
         return Err(jobs::not_in_catalog(id));
     }
+    // The newest VlyGet is only needed for the next time.
+    installed.sort_by_key(|status| status.id == OWN_ID);
     let mut jobs = Vec::new();
     let mut found = Vec::new();
     for status in &installed {
@@ -136,6 +143,39 @@ fn update(vlyget: &VlyGet, args: &Args, screen: &mut Screen) -> Result<()> {
         return Ok(());
     }
     jobs::run(vlyget, args, jobs, screen).map(|_| ())
+}
+
+fn self_update(vlyget: &VlyGet, args: &Args, screen: &mut Screen) -> Result<()> {
+    if vlyget.status(OWN_ID).is_err() {
+        let what = "This VlyGet wasn't installed with its installer, so it can't update itself.";
+        return Err(Error::new(Kind::NotFound, what, "The README of VlyGet has the command that installs it."));
+    }
+    update(vlyget, args, Some(OWN_ID), screen)
+}
+
+fn doctor(vlyget: &VlyGet, can_fix: bool, screen: &mut Screen) -> Result<()> {
+    let (fixed, found) = if can_fix { vlyget.fix(screen)? } else { (Vec::new(), vlyget.examine()) };
+    let to_json = |finding: &Finding| {
+        json!({
+            "about": finding.about, "what": finding.what, "advice": finding.advice, "canFix": finding.can_fix,
+            "isProblem": finding.is_problem,
+        })
+    };
+    screen.set("fixed", fixed.iter().map(to_json).collect::<Vec<_>>().into());
+    screen.set("findings", found.iter().map(to_json).collect::<Vec<_>>().into());
+    fixed.iter().for_each(|finding| screen.say(format!("Repaired: {}", finding.what)));
+    for finding in &found {
+        let kind = if finding.is_problem { "Problem" } else { "Note" };
+        screen.say(format!("{kind}: {}\n  {}", finding.what, finding.advice));
+    }
+    let problems = found.iter().filter(|finding| finding.is_problem).count();
+    if problems == 0 {
+        screen.say("Everything is fine.");
+        return Ok(());
+    }
+    let what = if problems == 1 { "There's 1 problem.".into() } else { format!("There are {problems} problems.") };
+    let error = Error::new(Kind::Problems, what, "What to do about it is with each one.");
+    Err(if fixed.is_empty() { error } else { error.with_changed(format!("{} were repaired.", fixed.len())) })
 }
 
 fn withdrawn_text(status: &Status, reason: &str, instead: Option<Version>) -> String {
@@ -320,10 +360,22 @@ fn uninstall(vlyget: &VlyGet, args: &Args, id: &str, screen: &mut Screen) -> Res
         screen.say("\nThis was only a look. Nothing was changed.");
         return Ok(());
     }
-    if !args.yes && !screen.ask("\nUninstall?", true)? {
+    let mut options = Options { force: args.force, keep_apps: args.keep_apps, ..Options::default() };
+    let others = if id == OWN_ID { vlyget.others()? } else { Vec::new() };
+    let mut question = "\nUninstall?";
+    if !others.is_empty() && !args.keep_apps && !args.yes && screen.can_ask() {
+        screen.warn(&format!(
+            "These apps are still installed: {}. They'd still work, but couldn't be updated or removed until VlyGet \
+             is installed again.",
+            others.join(", ")
+        ));
+        question = "\nUninstall VlyGet and keep them?";
+        options.keep_apps = true;
+    }
+    if !args.yes && !screen.ask(question, options.keep_apps == args.keep_apps)? {
         return Err(stopped());
     }
-    let removed = vlyget.uninstall(id, args.purge, Options { force: args.force, ..Options::default() }, screen)?;
+    let removed = vlyget.uninstall(id, args.purge, options, screen)?;
     let list = |folders: &[std::path::PathBuf]| -> Vec<String> {
         folders.iter().map(|folder| folder.display().to_string()).collect()
     };
