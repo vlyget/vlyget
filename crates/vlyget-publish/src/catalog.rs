@@ -275,14 +275,19 @@ fn compare<const N: usize>(
     }
 }
 
+/// With quotes, so that one item with a comma doesn't look like two.
+fn list(items: &[String]) -> String {
+    if items.is_empty() { String::new() } else { format!("{items:?}") }
+}
+
 fn app_fields(app: &Listed) -> [(&'static str, String); 8] {
     [
         ("name", app.name.clone()),
         ("description", app.description.clone()),
         ("homepage", app.homepage.clone()),
         ("license", app.license.clone()),
-        ("keywords", app.keywords.join(", ")),
-        ("changes", app.changes.join("; ")),
+        ("keywords", list(&app.keywords)),
+        ("changes", list(&app.changes)),
         ("accent", app.accent.clone().unwrap_or_default()),
         ("newest version", app.latest.map_or("none".into(), |latest| latest.to_string())),
     ]
@@ -358,6 +363,12 @@ mod tests {
         release.withdrawn = Some("why".into());
         let shown = changes(std::slice::from_ref(&app), &[other]);
         assert_eq!(shown.len(), 6, "{shown:#?}");
+        let with = |keywords: &[&str], changes: &[&str]| {
+            let texts = |list: &[&str]| list.iter().map(|text| text.to_string()).collect();
+            Listed { keywords: texts(keywords), changes: texts(changes), ..app.clone() }
+        };
+        let (two, one) = (with(&["a", "b"], &["c", "d"]), with(&["a, b"], &["c; d"]));
+        assert_eq!(changes(&[two], &[one]).len(), 2, "items that only look the same");
         let new = changes(&[], std::slice::from_ref(&app)).join("\n");
         for text in ["It does things", "MIT", "one", "two", "#8450a0", "1.vly", "ab", "2027-01-01"] {
             assert!(new.contains(text), "{text}: {new}");
