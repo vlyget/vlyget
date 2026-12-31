@@ -55,9 +55,20 @@ pub struct Release {
     pub size: u64,
     pub sha256: String,
     pub released: Day,
+    /// The same program without a package, for people who don't want to install it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe: Option<Program>,
     /// Why nobody should install it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withdrawn: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Program {
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
 }
 
 impl Catalog {
@@ -144,8 +155,12 @@ impl Listed {
         for release in &self.versions {
             check_url("address", &release.url)?;
             ensure(release.size > 0 && release.size <= LARGEST_TOTAL, "a version has an impossible size")?;
-            let is_hash = release.sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-            ensure(is_hash && release.sha256.len() == 64, "a version has no SHA-256")?;
+            let is_hash = |text: &str| text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+            ensure(is_hash(&release.sha256), "a version has no SHA-256")?;
+            if let Some(exe) = &release.exe {
+                check_url("address of the program", &exe.url)?;
+                ensure(is_hash(&exe.sha256) && exe.size > 0, "a program has no SHA-256 or size")?;
+            }
             release.withdrawn.iter().try_for_each(|reason| check_text("reason", reason, 200))?;
         }
         let is_ordered = self.versions.is_sorted_by(|a, b| a.version > b.version);

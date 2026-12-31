@@ -20,6 +20,8 @@ VlyGet installs and updates vlyth's apps.
   vlyget import FILE             Install the apps from such a list
   vlyget inspect FILE.vly        Check a file and show what's in it
   vlyget unpack FILE.vly FOLDER  Get the files out without installing them
+  vlyget doctor [--fix]          Look for problems, and repair what's safe to repair
+  vlyget self-update             Update VlyGet itself
 
   -y, --yes       Don't ask, and carry on
   --dry-run       Show what would happen, and change nothing
@@ -30,6 +32,7 @@ VlyGet installs and updates vlyth's apps.
   --repair        Install the same version again
   --keep-both     Install although there's a copy that isn't from VlyGet
   --purge         With uninstall: also delete the app's settings
+  --keep-apps     With \"uninstall vlyget\": keep the apps that it installed
 ";
 
 /// For commands that take any number of values.
@@ -52,7 +55,7 @@ const COMMANDS: &[Command] = &[
     command("info", 1, 1, &[]),
     command("install", 1, MANY, &["yes", "dry-run", "force", "allow-older", "repair", "keep-both"]),
     command("update", 0, 1, &["yes", "dry-run", "force", "allow-older", "all"]),
-    command("uninstall", 1, 1, &["yes", "dry-run", "force", "purge"]),
+    command("uninstall", 1, 1, &["yes", "dry-run", "force", "purge", "keep-apps"]),
     command("list", 0, 0, &[]),
     command("rollback", 1, 1, &["yes", "dry-run", "force"]),
     command("pin", 1, 1, &[]),
@@ -62,6 +65,8 @@ const COMMANDS: &[Command] = &[
     command("import", 1, 1, &["yes", "dry-run", "force"]),
     command("inspect", 1, 1, &[]),
     command("unpack", 2, 2, &[]),
+    command("doctor", 0, 0, &["fix"]),
+    command("self-update", 0, 0, &["yes", "dry-run"]),
     command("help", 0, 0, &[]),
     command("version", 0, 0, &[]),
 ];
@@ -79,6 +84,8 @@ const OPTIONS: &[&str] = &[
     "keep-both",
     "purge",
     "all",
+    "fix",
+    "keep-apps",
 ];
 
 #[derive(Debug, Default)]
@@ -95,6 +102,8 @@ pub struct Args {
     pub keep_both: bool,
     pub purge: bool,
     pub all: bool,
+    pub fix: bool,
+    pub keep_apps: bool,
 }
 
 impl Args {
@@ -140,6 +149,8 @@ impl Args {
         args.keep_both = has("keep-both");
         args.purge = has("purge");
         args.all = has("all");
+        args.fix = has("fix");
+        args.keep_apps = has("keep-apps");
         if has("help") || has("version") || args.command.is_empty() {
             args.command = if has("version") { "version" } else { "help" }.into();
             args.values.clear();

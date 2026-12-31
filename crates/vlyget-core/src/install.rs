@@ -13,7 +13,7 @@ use crate::places::OWN_ID;
 use crate::record::{App, Kept, Lock, Record, not_installed};
 use crate::setup::{self, windows_path};
 use crate::time::Time;
-use crate::transaction::{self, Transaction, exists};
+use crate::transaction::{self, Transaction, exists, new_name};
 use crate::version::Version;
 use crate::windows::registry::{self, Hive};
 use crate::windows::{process, system};
@@ -36,6 +36,8 @@ pub struct Options {
     pub repair: bool,
     /// Install next to a copy that isn't from VlyGet.
     pub keep_both: bool,
+    /// Remove VlyGet itself although it installed other apps.
+    pub keep_apps: bool,
 }
 
 /// What a package would mean for this PC.
@@ -304,7 +306,7 @@ impl VlyGet {
     }
 
     /// Whether every file is still the one that was installed.
-    fn is_complete(&self, id: &str, kept: &Kept) -> bool {
+    pub(crate) fn is_complete(&self, id: &str, kept: &Kept) -> bool {
         let folder = self.places.version(id, kept.version);
         kept.header.files.iter().all(|file| {
             let expected = if file.path == kept.header.run { kept.run_hash() } else { &file.sha256 };
@@ -350,6 +352,7 @@ impl VlyGet {
                     if let Some(other) = previous.take_if(|previous| previous.version == keep.version) {
                         self.discard(txn, id, &other)?;
                     }
+                    self.free_running(txn, id, &folder(active.version))?;
                     txn.move_to(&folder(active.version), &folder(keep.version))
                 }
                 None => self.discard(txn, id, active),
@@ -445,15 +448,91 @@ impl VlyGet {
                 home_for_it.display()
             ));
         }
+        self.free_running(txn, id, &folder)?;
         txn.move_aside(&folder).map(|_| ())
     }
 
+    /// VlyGet's own programs may be running from a folder that has to go, and this can be one of them. Windows
+    /// doesn't let a running program be deleted or its folder be moved, but the program itself can be moved out.
+    fn free_running(&self, txn: &mut Transaction, id: &str, folder: &Path) -> Result<()> {
+        if id != OWN_ID {
+            return Ok(());
+        }
+        let mut done = Vec::new();
+        for process in process::all_inside(folder) {
+            let Some(name) = process.path.file_name().filter(|name| !done.contains(&name.to_os_string())) else {
+                continue;
+            };
+            let aside = txn.work.join(format!("running-{}", new_name()));
+            txn.move_to(&folder.join(name), &aside.join(name))?;
+            done.push(name.to_os_string());
+        }
+        Ok(())
+    }
+
     pub fn uninstall(&self, id: &str, purge: bool, options: Options, observer: &mut dyn Observer) -> Result<Removed> {
+        let removed = self.uninstall_app(id, purge, options, observer)?;
+        if id == OWN_ID {
+            self.remove_own_files(observer);
+        }
+        Ok(removed)
+    }
+
+    /// Other apps that would be left without a VlyGet to update or remove them.
+    pub fn others(&self) -> Result<Vec<String>> {
+        let record = Record::read(&self.places)?;
+        Ok(record.apps.iter().filter(|(id, _)| *id != OWN_ID).map(|(_, app)| app.active.header.name.clone()).collect())
+    }
+
+    /// What's left after VlyGet's own package is gone. If other apps are still there, their record stays too, so
+    /// that a VlyGet that's installed later knows them.
+    fn remove_own_files(&self, observer: &mut dyn Observer) {
+        let places = &self.places;
+        let is_last = self.others().is_ok_and(|others| others.is_empty());
+        if is_last {
+            let record = places.record();
+            for file in
+                [places.catalog(), places.catalog_state(), places.lock(), record.with_extension("json.bak"), record]
+            {
+                let _ = std::fs::remove_file(file);
+            }
+            let _ = std::fs::remove_dir_all(places.downloads());
+        }
+        // Programs that are still running, such as this one. Outside of VlyGet's folder they aren't in the way.
+        let away = std::env::temp_dir().join(format!("vlyget-removed-{}", new_name()));
+        let mut folders = vec![places.work()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    folders.push(path);
+                } else if std::fs::remove_file(&path).is_err() {
+                    let _ = std::fs::create_dir_all(&away);
+                    let _ = std::fs::rename(&path, away.join(new_name()).with_extension("exe"));
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(places.work());
+        if is_last && std::fs::remove_dir(&places.root).is_err() && places.root.exists() {
+            observer.warn(format!("Some files are still in {}.", places.root.display()));
+        }
+    }
+
+    fn uninstall_app(&self, id: &str, purge: bool, options: Options, observer: &mut dyn Observer) -> Result<Removed> {
         let _lock = Lock::take(&self.places, observer)?;
         transaction::recover(&self.places, observer)?;
         let mut record = Record::read(&self.places)?;
         let app = record.apps.get(id).cloned().ok_or_else(|| not_installed(id))?;
         let header = app.active.header.clone();
+        let others = self.others()?;
+        if id == OWN_ID && !others.is_empty() && !options.keep_apps {
+            return Err(Error::new(
+                Kind::Conflict,
+                format!("VlyGet still has other apps installed: {}.", others.join(", ")),
+                "Uninstall those first. Or use --keep-apps to keep them. They then still work, but can't be updated or \
+                 removed until VlyGet is installed again.",
+            ));
+        }
         let mut txn = Transaction::start(&self.places, observer)?;
         let running = self.close_app(&mut txn, id, Some(&app), options.force)?;
         let status = self.status_of(id, app);
@@ -480,6 +559,7 @@ impl VlyGet {
                 }
             }
             // With `current` and the packages.
+            self.free_running(&mut txn, id, &self.places.version(id, status.app.active.version))?;
             txn.move_aside(&self.places.app(id))?;
             setup::remove(&self.places, &mut txn, &mut record, id, &status.app.setup)?;
             record.apps.remove(id);
@@ -520,7 +600,8 @@ impl VlyGet {
         let mut running = Running { reopen: false, path_before };
         let folder = self.places.app(id);
         let (Some(app), all) = (app, process::inside(&folder)) else { return Ok(running) };
-        if all.is_empty() {
+        // VlyGet doesn't have to close to be changed.
+        if all.is_empty() || id == OWN_ID {
             return Ok(running);
         }
         let header = &app.active.header;

@@ -15,7 +15,7 @@ use vlyget_core::{Event, Kind, Observer, Package, Result, Silent, Version, VlyGe
 const V1: Version = Version(1, 0, 0);
 const V2: Version = Version(2, 0, 0);
 const V3: Version = Version(3, 0, 0);
-const PLAIN: Options = Options { force: false, older: false, repair: false, keep_both: false };
+const PLAIN: Options = Options { force: false, older: false, repair: false, keep_both: false, keep_apps: false };
 
 struct Pc {
     folder: Folder,
@@ -691,4 +691,95 @@ fn the_type_of_vly_files() {
     assert!(read("VlyGet.Package\\DefaultIcon", "").is_none() && read("VlyGet.Package", "").is_none());
     assert!(watch.warnings.iter().any(|warning| warning.contains(".vly files")), "{:?}", watch.warnings);
     assert_eq!(read("VlyGet.Package\\shell\\open\\command", "").unwrap(), "other.exe");
+}
+
+fn abouts(found: &[vlyget_core::doctor::Finding]) -> Vec<(String, bool)> {
+    // Without a catalog there's always a note.
+    found.iter().filter(|f| f.about != "catalog").map(|f| (f.about.clone(), f.can_fix)).collect()
+}
+
+#[test]
+fn doctor_repairs_what_is_safe() {
+    let pc = Pc::new("doctor");
+    let places = &pc.vlyget.places;
+    let with_command = |details: &mut Json| details["setup"] = json!({ "commands": { "dummy": "app.exe" } });
+    pc.vlyget.install(&pc.make(V1, with_command), PLAIN, &mut Silent).unwrap();
+    pc.vlyget.install(&pc.make(V2, with_command), PLAIN, &mut Silent).unwrap();
+    assert_eq!(abouts(&pc.vlyget.examine()), []);
+    let good = pc.everything();
+
+    // Each of these on its own, and then all of them.
+    let key = places.uninstall_key("app");
+    let break_it: [&dyn Fn(); 7] = [
+        &|| junction::set(&pc.current(), &places.version("app", V1)).unwrap(),
+        &|| junction::remove(&pc.current()).unwrap(),
+        &|| std::fs::remove_file(places.programs.join("Dummy app.lnk")).unwrap(),
+        &|| std::fs::remove_file(places.commands().join("dummy.exe")).unwrap(),
+        &|| registry::delete_key(&key).unwrap(),
+        &|| registry::write(&key, "DisplayVersion", &Value::text("1.0.0")).unwrap(),
+        &|| registry::delete_value(&places.environment_key(), "Path").unwrap(),
+    ];
+    let same = |when: &str| {
+        let without = |all: BTreeMap<String, String>| -> BTreeMap<String, String> {
+            // A shortcut has the time in it, and the record the name of the last change.
+            all.into_iter().filter(|(name, _)| !name.ends_with(".lnk") && !name.ends_with("installed.json")).collect()
+        };
+        assert_same(without(pc.everything()), &without(good.clone()), when);
+        assert_eq!(shortcut::target(&places.programs.join("Dummy app.lnk")).unwrap(), pc.program());
+    };
+    for (index, break_it) in break_it.iter().enumerate() {
+        break_it();
+        let found = abouts(&pc.vlyget.examine());
+        assert!(!found.is_empty() && found.iter().all(|(_, can_fix)| *can_fix), "{index}: {found:?}");
+        let (fixed, left) = pc.vlyget.fix(&mut Silent).unwrap();
+        assert!(!abouts(&fixed).is_empty() && abouts(&left).is_empty(), "{index}: {left:?}");
+        same(&format!("number {index}"));
+    }
+    for index in [1, 2, 3, 4, 6] {
+        break_it[index]();
+    }
+    let (_, left) = pc.vlyget.fix(&mut Silent).unwrap();
+    assert_eq!(abouts(&left), []);
+    same("all of them");
+}
+
+#[test]
+fn doctor_leaves_the_rest_alone() {
+    let pc = Pc::new("doctor careful");
+    let places = &pc.vlyget.places;
+    pc.install(V1);
+    let link = places.programs.join("Dummy app.lnk");
+    let theirs = pc.folder.join("theirs.exe");
+    shortcut::write(&link, &theirs, "").unwrap();
+    std::fs::write(pc.current().join("data/version.txt"), "damaged").unwrap();
+    std::fs::create_dir(places.version("app", V3)).unwrap();
+    let found = pc.vlyget.examine();
+    assert_eq!(abouts(&found), [("app".into(), false), ("app".into(), false), ("app".into(), false)], "{found:?}");
+    pc.vlyget.fix(&mut Silent).unwrap();
+    assert_eq!(shortcut::target(&link).unwrap(), theirs);
+    assert!(places.version("app", V3).exists());
+}
+
+#[test]
+fn doctor_brings_back_the_record() {
+    let pc = Pc::new("doctor record");
+    pc.install(V1);
+    pc.install(V2);
+    let record = pc.vlyget.places.record();
+    for text in [Some("damaged"), None] {
+        match text {
+            Some(text) => std::fs::write(&record, text).unwrap(),
+            None => std::fs::remove_file(&record).unwrap(),
+        }
+        assert!(abouts(&pc.vlyget.examine()).contains(&("record".into(), true)));
+        pc.vlyget.fix(&mut Silent).unwrap();
+        assert_eq!(pc.vlyget.status("app").unwrap().version(), Some(V2));
+        assert_eq!(abouts(&pc.vlyget.examine()), []);
+        pc.vlyget.rollback("app", PLAIN, &mut Silent).unwrap();
+        pc.vlyget.rollback("app", PLAIN, &mut Silent).unwrap();
+    }
+    // One from a newer VlyGet isn't damaged.
+    std::fs::write(&record, r#"{"schema":9,"apps":{}}"#).unwrap();
+    pc.vlyget.fix(&mut Silent).unwrap_err();
+    assert!(std::fs::read_to_string(&record).unwrap().contains('9'));
 }

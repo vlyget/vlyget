@@ -358,3 +358,103 @@ fn an_expired_catalog_says_so_every_time() {
     // `update` would skip it, because it's pinned.
     assert!(pc.json(&["list"], 0)["warnings"].to_string().contains("vlyget install app"));
 }
+
+/// VlyGet's own package, with the real programs.
+fn own_package(pc: &Pc, version: Version) -> Vec<u8> {
+    let mut details = details("vlyget", version);
+    details["name"] = "VlyGet".into();
+    details["files"] = json!(["vlyget.exe", "vlyget-launcher.exe", "vlyget-window.exe"]);
+    details["run"] = "vlyget.exe".into();
+    details["shortcut"] = false.into();
+    details["setup"] = json!({ "commands": { "vlyget": "vlyget.exe" } });
+    let vlyget = std::fs::read(env!("CARGO_BIN_EXE_vlyget")).unwrap();
+    let launcher = std::fs::read(env!("CARGO_BIN_EXE_vlyget-launcher")).unwrap();
+    // Something that can run, to be there while VlyGet is changed.
+    let window = dummy_app(Version(1, 0, 0));
+    let files = [("vlyget.exe", &vlyget[..]), ("vlyget-launcher.exe", &launcher), ("vlyget-window.exe", &window)];
+    let bytes = package(&details, &files);
+    std::fs::write(pc.folder.join(format!("vlyget-{version}.vly")), &bytes).unwrap();
+    bytes
+}
+
+/// Runs the one that's installed, as a terminal would.
+fn installed(pc: &Pc, arguments: &[&str], code: i32) -> Json {
+    let mut command = Command::new(pc.places.commands().join("vlyget.exe"));
+    command.current_dir(&*pc.folder).env("VLYGET_TEST_HOME", &*pc.folder);
+    command.env("VLYGET_TEST_REGISTRY", pc.folder.registry());
+    command.env("VLYGET_TEST_CATALOG", format!("{}catalog.vlycat", pc.server.url));
+    let output = command.args(arguments).arg("--json").output().unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(code), "{arguments:?}: {said}{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_str(&said).unwrap()
+}
+
+#[test]
+fn vlyget_looks_after_itself() {
+    let (one, two) = (Version(1, 0, 0), Version(2, 0, 0));
+    let pc = Pc::new("itself");
+    assert_eq!(pc.json(&["self-update"], Kind::NotFound.exit_code())["error"]["code"], "not-found");
+    own_package(&pc, one);
+    let bytes = own_package(&pc, two);
+    // As the installer does it, twice.
+    pc.json(&["install", "vlyget-1.0.0.vly", "--repair", "-y"], 0);
+    pc.json(&["install", "vlyget-1.0.0.vly", "--repair", "-y"], 0);
+    assert_eq!(installed(&pc, &["doctor"], 0)["findings"].as_array().unwrap().len(), 1, "only that there's no catalog");
+    // Its window is open the whole time.
+    let window = pc.places.version("vlyget", one).join("vlyget-window.exe");
+    let mut window = Command::new(window).current_dir(std::env::temp_dir()).spawn().unwrap();
+
+    let url = pc.server.put("vlyget-2.0.0.vly", bytes.clone());
+    let app = testkit::listed("vlyget", &[(two, &url, &bytes, None)]);
+    pc.server.put("catalog.vlycat", testkit::sign_catalog(&testkit::catalog(1, 30, vec![app]), &CATALOG_KEY));
+    let version = |pc: &Pc| installed(pc, &["list"], 0)["apps"][0]["version"].as_str().unwrap().to_string();
+    let done = installed(&pc, &["self-update", "-y"], 0);
+    assert!(done["results"][0]["from"] == "1.0.0" && version(&pc) == "2.0.0", "{done}");
+    assert_eq!(installed(&pc, &["self-update", "-y"], 0)["results"], json!([]));
+    // It replaces itself while it runs, and goes back.
+    installed(&pc, &["install", "vlyget", "--repair", "-y"], 0);
+    installed(&pc, &["rollback", "vlyget", "-y"], 0);
+    assert_eq!(version(&pc), "1.0.0");
+    installed(&pc, &["install", "vlyget-1.0.0.vly", "--repair", "-y"], 0);
+    assert!(window.try_wait().unwrap().is_none(), "nobody closed it");
+
+    // Other apps shouldn't be left alone without a warning.
+    pc.make("a.vly", one, |details| details["setup"] = json!({ "commands": { "dummy": "app.exe" } }));
+    installed(&pc, &["install", "a.vly", "-y"], 0);
+    let error = installed(&pc, &["uninstall", "vlyget", "-y"], Kind::Conflict.exit_code());
+    assert!(error["error"]["what"].as_str().unwrap().contains("Dummy app"), "{error}");
+    installed(&pc, &["uninstall", "vlyget", "-y", "--keep-apps"], 0);
+    assert!(!pc.places.app("vlyget").exists() && !pc.places.commands().join("vlyget.exe").exists());
+    assert!(pc.places.current("app").join("app.exe").exists() && pc.places.commands().join("dummy.exe").exists());
+    // A VlyGet that's installed later still knows them.
+    pc.json(&["install", "vlyget-1.0.0.vly", "--repair", "-y"], 0);
+    installed(&pc, &["uninstall", "app", "-y"], 0);
+
+    // With nothing else there, nothing is left.
+    installed(&pc, &["uninstall", "vlyget", "-y"], 0);
+    let left = |folder: &std::path::Path| -> Vec<_> {
+        std::fs::read_dir(folder).into_iter().flatten().map(|entry| entry.unwrap().path()).collect()
+    };
+    assert!(!pc.places.root.exists(), "{:?}", left(&pc.places.root));
+    let path = vlyget_core::windows::registry::read(&pc.places.environment_key(), "Path").unwrap();
+    assert_eq!(path.unwrap().as_text().unwrap(), "");
+    window.kill().unwrap();
+    window.wait().unwrap();
+}
+
+#[test]
+fn doctor_exit_codes() {
+    let pc = Pc::new("doctor");
+    pc.make("a.vly", Version(1, 0, 0), |_| {});
+    pc.json(&["install", "a.vly", "-y"], 0);
+    pc.json(&["doctor"], 0);
+    junction::remove(&pc.places.current("app")).unwrap();
+    let found = pc.json(&["doctor"], Kind::Problems.exit_code());
+    assert!(
+        found["findings"].as_array().unwrap().iter().any(|f| f["about"] == "app" && f["canFix"] == true),
+        "{found}"
+    );
+    let fixed = pc.json(&["doctor", "--fix"], 0);
+    assert_eq!(fixed["fixed"][0]["about"], "app");
+    pc.json(&["doctor"], 0);
+}

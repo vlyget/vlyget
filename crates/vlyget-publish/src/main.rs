@@ -25,8 +25,9 @@ vlyget-publish pack FOLDER --key FILE.vlykey [--manifest vlyget.json] [--version
     Turns the files of an app into a signed package. Without --manifest it uses vlyget.json in
     FOLDER, and --version takes the place of the version in there.
 
-vlyget-publish add URL [--keywords a,b] [--released 2027-01-31]
-    Downloads a published package, checks it, and adds it to the draft of the catalog.
+vlyget-publish add URL [--exe URL] [--keywords a,b] [--released 2027-01-31]
+    Downloads a published package, checks it, and adds it to the draft of the catalog. --exe is where
+    the app's program is published on its own, for the website.
 
 vlyget-publish withdraw APP VERSION --reason TEXT
     Marks a version as withdrawn in the draft, so that nobody installs it any more.
@@ -50,6 +51,7 @@ struct Args {
     path: Option<PathBuf>,
     second: Option<String>,
     catalog: Option<PathBuf>,
+    exe: Option<String>,
     keywords: Option<String>,
     released: Option<Day>,
     reason: Option<String>,
@@ -89,6 +91,7 @@ fn read_args() -> std::result::Result<Args, lexopt::Error> {
             Long("manifest") => args.manifest = Some(parser.value()?.into()),
             Long("version") => args.version = Some(parser.value()?.parse()?),
             Long("catalog") => args.catalog = Some(parser.value()?.into()),
+            Long("exe") => args.exe = Some(parser.value()?.string()?),
             Long("keywords") => args.keywords = Some(parser.value()?.string()?),
             Long("released") => args.released = Some(parser.value()?.parse()?),
             Long("reason") => args.reason = Some(parser.value()?.string()?),
@@ -117,6 +120,7 @@ fn run(args: Args) -> Result<()> {
         Some("add") => catalog::add(
             &folder,
             first()?.to_str().unwrap_or_default(),
+            args.exe.as_deref(),
             args.keywords.as_deref(),
             args.released.unwrap_or_else(|| Time::now().day()),
         ),

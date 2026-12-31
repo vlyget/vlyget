@@ -234,13 +234,13 @@ pub fn windows_path(path: &str) -> String {
     path.replace('/', "\\")
 }
 
-/// Makes the entry in Windows' list of installed apps.
-fn list_in_windows(places: &Places, txn: &mut Transaction, kept: &Kept) -> Result<()> {
+/// The entry in Windows' list of installed apps.
+fn entry(places: &Places, kept: &Kept) -> [(&'static str, Value); 12] {
     let header = &kept.header;
     let current = places.current(&header.id);
     let uninstall = format!("\"{}\" uninstall {}", places.vlyget().display(), header.id);
     let text = |text: &str| Value::text(text);
-    let values = [
+    [
         ("DisplayName", text(&header.name)),
         ("DisplayVersion", text(&kept.version.to_string())),
         ("DisplayIcon", text(&current.join(windows_path(&header.run)).to_string_lossy())),
@@ -253,8 +253,59 @@ fn list_in_windows(places: &Places, txn: &mut Transaction, kept: &Kept) -> Resul
         ("QuietUninstallString", text(&format!("{uninstall} --yes --quiet"))),
         ("NoModify", Value::number(1)),
         ("NoRepair", Value::number(1)),
-    ];
-    txn.key(&places.uninstall_key(&header.id), Some(&values))
+    ]
+}
+
+fn list_in_windows(places: &Places, txn: &mut Transaction, kept: &Kept) -> Result<()> {
+    txn.key(&places.uninstall_key(&kept.header.id), Some(&entry(places, kept)))
+}
+
+/// How something outside of VlyGet's folder is now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Good,
+    /// Or an old one that's still ours.
+    Missing,
+    /// Something else is there.
+    Theirs,
+}
+
+/// For `doctor`: each thing that was set up, and how it is now.
+pub fn examine(places: &Places, kept: &Kept, applied: &Applied) -> Vec<(String, State)> {
+    let id = &kept.header.id;
+    let mut found = Vec::new();
+    if let Some(path) = &applied.shortcut {
+        let path = Path::new(path);
+        let target = places.current(id).join(windows_path(&kept.header.run));
+        let state = match shortcut::target(path) {
+            Some(found) if fold(&found.to_string_lossy()) == fold(&target.to_string_lossy()) => State::Good,
+            _ if !exists(path) || is_our_shortcut(places, id, path) => State::Missing,
+            _ => State::Theirs,
+        };
+        found.push(("The shortcut".into(), state));
+    }
+    for (name, command) in &applied.commands {
+        let state = if command_files(places, name).iter().any(|file| !exists(file)) {
+            State::Missing
+        } else if is_our_command(places, name, command) {
+            State::Good
+        } else {
+            State::Theirs
+        };
+        found.push((format!("The command \"{name}\""), state));
+    }
+    let key = places.uninstall_key(id);
+    let is_same = |(name, value): &(&str, Value)| {
+        // That's when it was installed, which isn't today.
+        *name == "InstallDate" || registry::read(&key, name).ok().flatten().as_ref() == Some(value)
+    };
+    let state = match registry::exists(&key) {
+        true if entry(places, kept).iter().all(is_same) => State::Good,
+        true if !is_our_entry(places, id) => State::Theirs,
+        _ => State::Missing,
+    };
+    found.push(("The entry in Windows' installed apps".into(), state));
+    found
 }
 
 // The PATH of the user. Everything else in it stays exactly as it was.

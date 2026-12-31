@@ -6,7 +6,7 @@ use crate::key::Key;
 use serde::{Deserialize, Serialize};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use vlyget_core::catalog::{Catalog, Listed, Release, SCHEMA};
+use vlyget_core::catalog::{Catalog, Listed, Program, Release, SCHEMA};
 use vlyget_core::envelope::{LARGEST_CATALOG, seal};
 use vlyget_core::record::write_file;
 use vlyget_core::time::{DAY, Day, Time};
@@ -74,7 +74,7 @@ pub fn read_signed(folder: &Path) -> Result<Catalog> {
 }
 
 /// From its public address, so that it's sure that others can get it, and that it's this file.
-pub fn add(folder: &Path, url: &str, keywords: Option<&str>, released: Day) -> Result<()> {
+pub fn add(folder: &Path, url: &str, exe: Option<&str>, keywords: Option<&str>, released: Day) -> Result<()> {
     let mut draft = read_draft(folder)?;
     println!("Downloading {url}");
     let temporary = std::env::temp_dir().join(format!("vlyget-publish-{}.vly", vlyget_core::transaction::new_name()));
@@ -85,7 +85,8 @@ pub fn add(folder: &Path, url: &str, keywords: Option<&str>, released: Day) -> R
         drop(file);
         let package = Package::open(&temporary, &Trust::built_in())?;
         package.check()?;
-        add_package(folder, &mut draft, &package, url, keywords, released)
+        let exe = exe.map(|url| find_program(url, &package)).transpose()?;
+        add_package(folder, &mut draft, &package, url, exe, keywords, released)
     })();
     let _ = std::fs::remove_file(temporary);
     result?;
@@ -94,18 +95,32 @@ pub fn add(folder: &Path, url: &str, keywords: Option<&str>, released: Day) -> R
     Ok(())
 }
 
+/// The app's program on its own. It has to be exactly the one that's in the package.
+fn find_program(url: &str, package: &Package) -> Result<Program> {
+    println!("Downloading {url}");
+    let file = package.header.run_file();
+    let mut bytes = Vec::new();
+    http::get(url, file.size, &mut bytes, &mut |_| true)?;
+    if vlyget_core::package::hash(&bytes[..]).ok().as_ref() != Some(&file.sha256) {
+        let what = format!("{url} isn't the same program as {} in the package.", file.path);
+        return Err(Error::new(Kind::Conflict, what, "Publish the file that you packed."));
+    }
+    Ok(Program { url: url.into(), size: file.size, sha256: file.sha256.clone() })
+}
+
 fn add_package(
     folder: &Path,
     draft: &mut Draft,
     package: &Package,
     url: &str,
+    exe: Option<Program>,
     keywords: Option<&str>,
     released: Day,
 ) -> Result<()> {
     let header = &package.header;
     let (name, version) = (&header.name, header.version);
     let sha256 = package.sha256()?;
-    let release = Release { version, url: url.into(), size: package.size, sha256, released, withdrawn: None };
+    let release = Release { version, url: url.into(), size: package.size, sha256, released, exe, withdrawn: None };
     let index = draft.apps.iter().position(|app| app.id == header.id).unwrap_or_else(|| {
         draft.apps.push(Listed {
             id: header.id.clone(),
@@ -293,11 +308,15 @@ fn app_fields(app: &Listed) -> [(&'static str, String); 8] {
     ]
 }
 
-fn release_fields(release: &Release) -> [(&'static str, String); 5] {
+fn release_fields(release: &Release) -> [(&'static str, String); 8] {
+    let exe = |field: &dyn Fn(&Program) -> String| release.exe.as_ref().map_or(String::new(), field);
     [
         ("address", release.url.clone()),
         ("size", release.size.to_string()),
         ("SHA-256", release.sha256.clone()),
+        ("program's address", exe(&|exe| exe.url.clone())),
+        ("program's size", exe(&|exe| exe.size.to_string())),
+        ("program's SHA-256", exe(&|exe| exe.sha256.clone())),
         ("released", release.released.to_string()),
         ("withdrawn", release.withdrawn.clone().unwrap_or_default()),
     ]

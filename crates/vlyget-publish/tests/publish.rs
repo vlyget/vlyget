@@ -152,14 +152,17 @@ fn from_packages_to_a_website() {
     };
     let (one, two) = (publish("app", Version(1, 0, 0)), publish("app", Version(1, 1, 0)));
     let sign = ["sign-catalog", "--key", "catalog.vlykey"];
-    good(&folder, &["add", &two, "--keywords", "toy, small", "--released", "2027-01-02"]);
+    let (exe, other) = (server.put("app.exe", b"MZ".to_vec()), server.put("other.exe", b"M2".to_vec()));
+    let error = bad(&folder, &["add", &two, "--exe", &other], Kind::Conflict);
+    assert!(error.contains("isn't the same program"), "{error}");
+    good(&folder, &["add", &two, "--exe", &exe, "--keywords", "toy, small", "--released", "2027-01-02"]);
     let error = bad(&folder, &sign, Kind::Usage);
     assert!(error.contains("--serial 1"), "{error}");
     let said = good(&folder, &[&sign[..], &["--serial", "1"]].concat());
     assert!(said.contains("+ app is a new app") && said.contains(&two), "{said}");
 
     // An older one that comes later doesn't become the newest.
-    good(&folder, &["add", &one]);
+    good(&folder, &["add", &one, "--exe", &exe]);
     bad(&folder, &["add", &one], Kind::Conflict);
     server.put("app-1.0.0.vly", package(&details("app", Version(1, 0, 0)), &[("app.exe", b"MZ changed")]));
     let error = bad(&folder, &["add", &one], Kind::Conflict);
@@ -191,11 +194,18 @@ fn from_packages_to_a_website() {
     good(&folder, &["site", "--out", "site ü"]);
     let read = |name: &str| std::fs::read_to_string(folder.join("site ü").join(name)).unwrap();
     let page = read("apps/app.html");
-    let expected =
-        ["vlyget install app<", "Shows &lt;b&gt;&amp; more", "It&#39;s &lt;broken&gt;", "Writes a small file", &one];
+    let expected = [
+        "vlyget install app<",
+        "Shows &lt;b&gt;&amp; more",
+        "It&#39;s &lt;broken&gt;",
+        "Writes a small file",
+        &one,
+        &exe,
+    ];
     for text in expected {
         assert!(page.contains(text), "{text}: {page}");
     }
+    assert!(page.contains("install.ps1))) app<"), "for someone without VlyGet: {page}");
     assert!(!page.contains("<script") && !page.contains(&format!("href=\"{two}")), "a withdrawn one has no link");
     assert!(read("index.html").contains("apps/app.html"));
     std::fs::create_dir(folder.join("mine")).unwrap();

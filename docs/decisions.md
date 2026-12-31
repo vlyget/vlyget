@@ -91,6 +91,27 @@ Small ones that were made while building. The newest are at the end.
 - **If another program is already the usual one for `.vly`, for this user or for everyone, that stays.** VlyGet is then only in "Open with". What someone
   chose in Windows itself is stored in another place, which VlyGet never touches.
 
+## VlyGet itself
+
+- **It's a package like any other**, with the ID `vlyget`. So installing, updating, repairing, going back and removing it
+  use the same code, and are undone in the same way if something fails.
+- **It isn't closed to change it.** Windows doesn't let a running program be deleted, but it can be moved. When a folder
+  has to go, VlyGet first moves its running programs out of it. After an uninstall those are in the temporary folder. The
+  alternative was a second program or script that waits and deletes them, which is what malware does too.
+- **The record has a copy that's always as new as itself**, so `doctor --fix` can bring it back without losing anything.
+- **`doctor --fix` doesn't replace an app's files.** It only shows the command. That needs a download, and the
+  damaged file may be something the user changed.
+- **The installer brings a zip with `vlyget.exe` and VlyGet's own package.** The script checks the SHA-256 of the zip,
+  and that `vlyget.exe` checks the signature of the package and installs it. So the script itself is short.
+- **The installer comes from the latest GitHub release**, not from the repository. It's made for one version, so it
+  belongs to the files of that version.
+- **`irm … | iex` can't pass names of apps.** The command with `[scriptblock]::Create` can, and is only shown where it's needed.
+- **While this was built, Microsoft Defender blocked a command line** that had these install commands in it, as
+  `ClickFix`. That's its name for pages that trick people into running a download. It didn't mind the script or typing the
+  commands into PowerShell. The README says that antivirus can object, and what to do then.
+- **The website shows the `.exe` only if it's exactly the program in the package.** `add --exe` checks that.
+- **The workflow only runs by hand**, so that adding it doesn't run it.
+
 ## Building
 
 - **Tests run in a build that refuses to work outside a test folder** (`test-hooks`), so running one by mistake

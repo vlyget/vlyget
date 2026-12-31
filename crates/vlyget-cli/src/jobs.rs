@@ -8,6 +8,7 @@ use vlyget_core::catalog::{Advice, Catalog};
 use vlyget_core::header::Header;
 use vlyget_core::install::{Look, Options, Situation};
 use vlyget_core::online::Download;
+use vlyget_core::places::OWN_ID;
 use vlyget_core::{Error, Kind, Package, Result, Version, VlyGet};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,8 +198,13 @@ fn prepare(
     json: &mut Map<String, Value>,
     screen: &mut Screen,
 ) -> Result<Ready> {
-    let mut options =
-        Options { force: args.force, older: args.allow_older, repair: args.repair, keep_both: args.keep_both };
+    let mut options = Options {
+        force: args.force,
+        older: args.allow_older,
+        repair: args.repair,
+        keep_both: args.keep_both,
+        keep_apps: false,
+    };
     // Someone who's there gets asked. A script has to say it.
     let can_ask_older = is_only && !args.yes && !args.dry_run && screen.can_ask();
     let holder = match &job.source {
@@ -306,7 +312,8 @@ fn describe(
             "There's a newer version of {}, {newer}. To get that one: vlyget install {}",
             header.name, header.id
         )),
-        Advice::Unchecked(why) if is_file => {
+        // The installer of VlyGet does this before there can be a catalog.
+        Advice::Unchecked(why) if is_file && header.id != OWN_ID => {
             screen.warn(&format!("VlyGet couldn't check whether this version is outdated or was withdrawn: {why}."))
         }
         _ => {}

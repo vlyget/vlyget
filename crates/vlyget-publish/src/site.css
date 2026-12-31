@@ -24,7 +24,7 @@ p { margin: 0 0 12px; }
 .letter { display: grid; place-items: center; background: #55515f; color: #ffffff; font-size: 24px; font-weight: 600; }
 .top { display: flex; gap: 20px; align-items: center; margin-top: 20px; }
 .top .icon { width: 72px; height: 72px; border-radius: 16px; }
-pre { margin: 0 0 12px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+pre { margin: 0 0 12px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 14px; }
 .hash { overflow-wrap: anywhere; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0; }

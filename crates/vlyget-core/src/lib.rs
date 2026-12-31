@@ -8,6 +8,7 @@ compile_error!("a release can't have the test-hooks feature, because that trusts
 pub mod app;
 pub mod association;
 pub mod catalog;
+pub mod doctor;
 pub mod envelope;
 pub mod error;
 pub mod events;

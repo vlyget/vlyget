@@ -37,14 +37,19 @@ fn open(pid: u32, access: PROCESS_ACCESS_RIGHTS) -> Option<Handle> {
     unsafe { OpenProcess(access, false, pid) }.ok().map(Handle)
 }
 
-/// Every process whose program is somewhere in `folder`.
+/// Every other process whose program is somewhere in `folder`.
 pub fn inside(folder: &Path) -> Vec<Process> {
+    let own = std::process::id();
+    all_inside(folder).into_iter().filter(|process| process.pid != own).collect()
+}
+
+/// The same, with this one.
+pub fn all_inside(folder: &Path) -> Vec<Process> {
     // Windows gives the real path of a program, also if it was started through a junction.
     let Ok(folder) = std::fs::canonicalize(folder) else { return Vec::new() };
     let folder = crate::names::fold(folder.to_string_lossy().trim_start_matches("\\\\?\\")) + "\\";
     let is_inside = |path: &Path| crate::names::fold(&path.to_string_lossy()).starts_with(&folder);
-    let own = std::process::id();
-    let found = pids().into_iter().filter(|&pid| pid != own).filter_map(|pid| {
+    let found = pids().into_iter().filter_map(|pid| {
         let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
         let path = program(&process)?;
         is_inside(&path).then(|| Process { pid, path, arguments: arguments(&process).unwrap_or_default() })

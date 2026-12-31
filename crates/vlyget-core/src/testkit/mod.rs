@@ -247,6 +247,7 @@ pub fn listed(id: &str, versions: &[(Version, &str, &[u8], Option<&str>)]) -> Li
             size: bytes.len() as u64,
             sha256: hash(*bytes).unwrap(),
             released: "2027-01-01".parse().unwrap(),
+            exe: None,
             withdrawn: withdrawn.map(String::from),
         });
     }
