@@ -6,6 +6,7 @@
 compile_error!("a release can't have the test-hooks feature, because that trusts the test keys");
 
 pub mod app;
+pub mod association;
 pub mod catalog;
 pub mod envelope;
 pub mod error;

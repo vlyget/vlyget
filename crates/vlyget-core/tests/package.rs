@@ -55,6 +55,23 @@ fn a_good_one_unpacks() {
         assert!(zone.contains("ZoneId=3"), "Windows still has to know that it's a download");
     }
     assert!(package.unpack(&to, &mut Silent).is_err(), "it never writes over something");
+    let mut asked = 0;
+    package
+        .check_while(&mut || {
+            asked += 1;
+            true
+        })
+        .unwrap();
+    for stop_at in 1..=asked {
+        let mut count = 0;
+        let error = package
+            .check_while(&mut || {
+                count += 1;
+                count < stop_at
+            })
+            .unwrap_err();
+        assert!(error.kind == Kind::Cancelled && count == stop_at, "{error}");
+    }
     assert!(problem(&seal_with(&SECOND_PACKAGE_KEY)).is_none(), "there can be more than one key");
 }
 

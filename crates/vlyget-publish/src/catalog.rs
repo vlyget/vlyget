@@ -214,7 +214,7 @@ pub fn sign(folder: &Path, key: &Path, days: u32, serial: Option<u64>) -> Result
     }
     let bytes = seal(Purpose::Catalog, &key.public.public, &json, |bytes| key.sign(bytes));
     let trust = Trust::built_in();
-    if !trust.keys().contains(&key.public) {
+    if !trust.has(&key.public) {
         return Err(Error::new(
             Kind::Untrusted,
             format!("VlyGet doesn't trust the key {}, so nobody could use this catalog.", key.public.id()),

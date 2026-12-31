@@ -6,8 +6,8 @@ A small package manager for vlyth's own Windows apps. An app comes as one signed
 also installs without internet. It never needs administrator access.
 
 > [!NOTE]
-> This is being built in stages. So far there are packages, the catalog and everything in the terminal.
-> The install window and an installer for VlyGet itself come next.
+> This is being built in stages. So far there are packages, the catalog, everything in the terminal, and the
+> window that opens a `.vly` file. An installer for VlyGet itself comes next.
 
 ```powershell
 vlyget search dock
@@ -18,6 +18,9 @@ vlyget uninstall driftglass           # keeps its settings
 ```
 
 [All commands, exit codes and JSON](docs/commands.md)
+
+Or double-click a `.vly` file. A small window shows who signed it, what VlyGet will do and what the app
+changes. Nothing is installed until you press the button.
 
 ## What a signature means
 
@@ -53,6 +56,7 @@ cargo build --release
 |---|---|
 | `vlyget-core` | All the logic. It never prints anything |
 | `vlyget-cli` | `vlyget.exe`, and the launcher for terminal commands of apps |
+| `vlyget-window` | `vlyget-window.exe`, the small window that opens a `.vly` file |
 | `vlyget-publish` | For the developer: creates keys, signs packages and the catalog, and makes the website. It never uploads anything |
 
 A build only installs something once there are keys in `crates/vlyget-core/trusted-keys.txt`. See [Keys](docs/keys.md).

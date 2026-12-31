@@ -143,12 +143,34 @@ impl Package {
 
     /// Checks every file, without putting them anywhere.
     pub fn check(&self) -> Result<()> {
+        self.check_while(&mut || true)
+    }
+
+    /// The same, for as long as `carry_on` says so.
+    pub fn check_while(&self, carry_on: &mut dyn FnMut() -> bool) -> Result<()> {
+        /// Takes everything, and stops with an error when it's cancelled.
+        struct Sink<'a>(&'a mut dyn FnMut() -> bool, bool);
+        impl Write for Sink<'_> {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.1 = self.1 || !(self.0)();
+                if self.1 { Err(std::io::Error::other("cancelled")) } else { Ok(bytes.len()) }
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut sink = Sink(carry_on, false);
         let mut at = self.start;
         for entry in &self.header.files {
-            self.unpack_one(entry, at, &mut std::io::sink(), &mut |_| {})?;
+            let result = self.unpack_one(entry, at, &mut sink, &mut |_| {});
+            if sink.1 {
+                return Err(cancelled());
+            }
+            result?;
             at += entry.packed;
         }
-        Ok(())
+        // It may have been cancelled after the last byte.
+        if (sink.0)() { Ok(()) } else { Err(cancelled()) }
     }
 
     /// One file in memory, such as the icon. For small ones.

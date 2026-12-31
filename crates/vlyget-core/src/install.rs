@@ -9,6 +9,7 @@ use crate::events::Observer;
 use crate::header::{Header, minimum_build};
 use crate::names::fold;
 use crate::package::{Package, hash_file};
+use crate::places::OWN_ID;
 use crate::record::{App, Kept, Lock, Record, not_installed};
 use crate::setup::{self, windows_path};
 use crate::time::Time;
@@ -25,7 +26,7 @@ const BEFORE_UNINSTALL_TIME: Duration = Duration::from_secs(30);
 const SPARE_SPACE: u64 = 50 << 20;
 
 /// What the user has agreed to beyond the ordinary.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Options {
     /// End the app if it doesn't close.
     pub force: bool,
@@ -142,16 +143,7 @@ impl VlyGet {
         let name = &header.name;
         look.catalog.check(name, header.version)?;
         let conflict = |what: String, next: String| Err(Error::new(Kind::Conflict, what, next));
-        if !system::can_run(header.arch) {
-            return conflict(format!("{name} {} is for PCs with an ARM processor.", header.version), String::new());
-        }
-        let needed = minimum_build(&header.min_windows).unwrap_or(u32::MAX);
-        if system::build() < needed {
-            return conflict(
-                format!("{name} {} needs Windows {} or newer.", header.version, header.min_windows),
-                "Update Windows first.".into(),
-            );
-        }
+        check_pc(header)?;
         if let (Some(outside), false) = (&look.outside, options.keep_both) {
             let version = outside.version.as_ref().map_or(String::new(), |version| format!(" {version}"));
             let place = outside.place.as_ref().map_or(String::new(), |place| format!(", in {place}"));
@@ -533,13 +525,24 @@ impl VlyGet {
         }
         let header = &app.active.header;
         let program = fold(&windows_path(&header.run));
-        running.reopen = all.iter().any(|process| {
+        let is_app = |process: &process::Process| {
             let first = process.arguments.split_whitespace().next().unwrap_or_default().trim_matches('"');
             fold(&process.path.to_string_lossy()).ends_with(&format!("\\{program}"))
                 && !header.helper_args.iter().any(|helper| helper == first)
-        });
+        };
+        running.reopen = all.iter().any(is_app);
         txn.observer.step(format!("Closing {}", header.name));
-        let mut left = process::close(&folder, self.close_time);
+        let mut is_cancelled = false;
+        let mut left = process::close(&folder, self.close_time, &mut || {
+            is_cancelled = !txn.observer.carry_on();
+            !is_cancelled
+        });
+        if is_cancelled {
+            if running.reopen && !left.iter().any(is_app) {
+                let _ = process::start(&self.places.current(id).join(windows_path(&header.run)), &[]);
+            }
+            return Err(crate::package::cancelled());
+        }
         if !left.is_empty() && force {
             left = process::end(&folder, END_TIME);
         }
@@ -597,8 +600,28 @@ impl VlyGet {
         {
             system::environment_changed();
         }
+        if self.places.is_real && result.is_ok() && id == OWN_ID {
+            system::file_types_changed();
+        }
         result.map(|value| (value, reopened))
     }
+}
+
+/// Whether this PC can run it at all.
+pub fn check_pc(header: &Header) -> Result<()> {
+    let name = &header.name;
+    let conflict = |what: String, next: String| Err(Error::new(Kind::Conflict, what, next));
+    if !system::can_run(header.arch) {
+        return conflict(format!("{name} {} is for PCs with an ARM processor.", header.version), String::new());
+    }
+    let needed = minimum_build(&header.min_windows).unwrap_or(u32::MAX);
+    if system::build() < needed {
+        return conflict(
+            format!("{name} {} needs Windows {} or newer.", header.version, header.min_windows),
+            "Update Windows first.".into(),
+        );
+    }
+    Ok(())
 }
 
 pub struct Target {
