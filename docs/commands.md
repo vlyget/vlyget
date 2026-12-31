@@ -1,11 +1,18 @@
 # Commands, exit codes and JSON
 
 ```
-vlyget install FILE.vly        Install or update an app from a file
+vlyget search [TEXT]           Look for apps in the catalog
+vlyget info APP                Show more about an app
+vlyget install APP...          Install apps by name, a version as APP@1.2.3, or .vly files
+vlyget update                  Show which apps have a newer version
+vlyget update APP | --all      Update one app, or all of them
 vlyget uninstall APP           Remove an app. Its settings stay, unless you add --purge
-vlyget rollback APP            Go back to the version before this one
 vlyget list                    Show what's installed
-vlyget info APP                Show more about an installed app
+vlyget rollback APP            Go back to the version before this one
+vlyget pin APP                 Make update leave an app alone, until: vlyget unpin APP
+vlyget refresh                 Get the newest catalog now
+vlyget export FILE             Save which apps are installed, with their pins
+vlyget import FILE             Install the apps from such a list
 vlyget inspect FILE.vly        Check a file and show what's in it
 vlyget unpack FILE.vly FOLDER  Get the files out without installing them
 ```
@@ -15,6 +22,32 @@ vlyget unpack FILE.vly FOLDER  Get the files out without installing them
 VlyGet only asks if there's a person at an interactive terminal. Otherwise it stops with exit code 5
 and says which option answers the question. `--yes` agrees to the ordinary questions, but not to
 going back to an older version, ending an app or keeping two copies. Those have their own options.
+
+## A new PC
+
+```powershell
+vlyget install driftglass another-app --yes
+```
+
+or, with a list from the old one:
+
+```powershell
+vlyget export apps.json          # on the old PC
+vlyget import apps.json --yes    # on the new one
+```
+
+- If one app fails, the others are still installed. At the end there's a summary, and a failing exit code.
+- An app that's already there, and isn't older than asked for, counts as done.
+- `import` skips apps that are installed. It installs the newest version of the others, except that a pinned
+  app gets the version it was pinned to. If the catalog no longer has that, it gets the newest one, with a warning.
+
+## The catalog
+
+`search`, `install`, `update` and `import` get the catalog again if the saved one is more than 6 hours old. If
+that doesn't work, they use the last good one and say so. `refresh` always gets it. Everything else works offline.
+
+If an installed version was withdrawn, `list`, `info` and `update` say so and which version to use instead. VlyGet
+never changes it by itself. If the newest good version is older, going back needs `--allow-older`.
 
 ## Exit codes
 
@@ -26,12 +59,15 @@ going back to an older version, ending an app or keeping two copies. Those have 
 | 3 | `not-found` | There's no such app, file or earlier version |
 | 4 | `untrusted` | The package isn't signed by a trusted key, or is damaged |
 | 5 | `needs-answer` | It needs an answer, and there's nobody to ask |
+| 6 | `network` | The catalog or a package can't be downloaded |
 | 7 | `busy` | Another VlyGet was still working after 30 seconds |
 | 8 | `app-running` | The app didn't close |
+| 9 | `withdrawn` | That version was withdrawn, so it can't be installed |
 | 10 | `conflict` | It's already installed, newer, or something else is in the way |
 | 12 | `cancelled` | You said no |
 
-6, 9 and 11 are kept for the catalog and `doctor`. A code never changes its meaning.
+11 is kept for `doctor`. A code never changes its meaning. If several apps failed in the same way, that's the
+code. If they failed in different ways, it's 1.
 
 ## JSON
 
@@ -48,11 +84,16 @@ Every answer has `ok` and `warnings`. If `ok` is false, there's also:
 
 | Command | Fields |
 |---|---|
-| `install` | `app` (`id`, `name`), `version`, `from`, `reopened`. With `--dry-run`: `dryRun`, `action` (`install`, `update`, `repair` or `go back`), `isRunning`, `setup`, `changes` |
+| `install`, `import`, `update` with an app or `--all` | `results`, one for each app: `target` (as you typed it), `ok`, `app` (`id`, `name`), `version`, `action` (`install`, `update`, `repair`, `go back` or `none`), `setup`, `changes`, `isRunning`, `from`, `reopened`, and `error` if it failed. With `--dry-run` also `dryRun`. `import` also has `skipped` |
+| `update` | `updates`, each with `id`, `from`, `to`, `pinned` |
+| `search` | `apps`, each with `id`, `name`, `description`, `latest`, `installed` |
+| `refresh` | `serial`, `apps` (how many), `expires` |
+| `pin`, `unpin` | `app` as in `list` |
+| `export` | `file`, `apps` (how many) |
 | `rollback` | `app`, `version`, `from`, `reopened`. With `--dry-run`: `dryRun`, `version`, `isRunning` |
 | `uninstall` | `app`, `left`, `purged`. With `--dry-run`: `dryRun`, `isRunning`, `purge` |
-| `list` | `apps`, each with `id`, `name`, `version`, `installedVersion`, `updatedItself`, `isDamaged`, `isRunning`, `previous`, `installed` |
-| `info` | `app` as in `list`, and `details`, which is the [header](format.md) |
+| `list` | `apps`, each with `id`, `name`, `version`, `installedVersion`, `updatedItself`, `isDamaged`, `isRunning`, `previous`, `installed`, `pinned`, `newer`, `withdrawn` (the reason) |
+| `info` | `app` as in `list`, and `details`, which is the [header](format.md). If it isn't installed: `listed`, which is its entry in the [catalog](format.md#the-catalog) |
 | `inspect` | `trusted`, `signedBy`, `sha256`, `size`, `details` |
 | `unpack` | `folder` |
 

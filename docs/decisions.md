@@ -40,6 +40,28 @@ Small ones that were made while building. The newest are at the end.
 - **Launchers are small `.exe` files**, not `.cmd`. Those change some arguments, and ask "Terminate batch job?" after Ctrl+C.
 - **After `uninstall`, VlyGet's folder on the PATH is only removed if VlyGet added it**, and no other app needs it.
 
+## The catalog
+
+- **It's a signed file, `catalog.vlycat`**, and not a `.json` with a separate signature. Two files could be out of
+  step for a moment while they're uploaded.
+- **Its address is built in**: `https://raw.githubusercontent.com/vlyth-exe/vlyget/master/catalog/catalog.vlycat`. That
+  only works once that repository is public. **Decide this before the first release**, because every VlyGet keeps asking there.
+- **6 hours** is how old the saved catalog can be before it's fetched again.
+- **It's good for 90 days** unless `--days` says otherwise. So it has to be signed again about every two months.
+- **Installing something that's already there is fine by name**, so that a script for a new PC can run twice. With a
+  file it's still an error, because then someone wanted exactly that file.
+- **`rollback` doesn't go to a withdrawn version** either.
+- **`update --all` never goes back to an older version**, also if the installed one was withdrawn. It only warns.
+- **`APP@1.2.3`** installs an older version from the catalog. `import` needed it for pinned apps.
+- **A list from `export` is JSON with IDs, versions and pins.** The version only counts for pinned apps.
+- **The draft of the catalog is a file you can edit** (`draft.json`), for example to correct a keyword.
+  `sign-catalog` shows every difference before it signs, including a version whose file changed.
+- **10 good versions of each app stay listed.** Withdrawn ones always do.
+- **`add` also saves the app's icon** from the checked package, for the website.
+- **The website has no scripts at all**, and a policy that stops a browser from running any. There's no search on it
+  yet, because the list is short.
+- **Downloads use WinHTTP**, with code from Driftglass. It knows the PC's proxy and certificates, and needs no extra crate.
+
 ## Building
 
 - **Tests run in a build that refuses to work outside a test folder** (`test-hooks`), so running one by mistake

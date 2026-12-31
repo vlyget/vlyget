@@ -1,10 +1,11 @@
 //! What VlyGet knows about the apps on this PC.
 
+use crate::catalog::Advice;
 use crate::error::Result;
 use crate::events::Observer;
 use crate::package::{Package, hash_file};
 use crate::places::Places;
-use crate::record::{App, Lock, Record};
+use crate::record::{App, Lock, Record, not_installed};
 use crate::setup::windows_path;
 use crate::transaction;
 use crate::trust::Trust;
@@ -39,6 +40,8 @@ pub struct Status {
     pub app: App,
     pub actual: Actual,
     pub is_running: bool,
+    /// What the saved catalog says about the version that's there.
+    pub advice: Advice,
 }
 
 impl Status {
@@ -80,6 +83,20 @@ impl VlyGet {
         Ok(record.apps.into_iter().map(|(id, app)| self.status_of(&id, app)).collect())
     }
 
+    /// A pinned app is left alone by `update`. Gives back whether that's new.
+    pub fn set_pinned(&self, id: &str, is_pinned: bool, observer: &mut dyn Observer) -> Result<bool> {
+        let _lock = Lock::take(&self.places, observer)?;
+        transaction::recover(&self.places, observer)?;
+        let mut record = Record::read(&self.places)?;
+        let app = record.apps.get_mut(id).ok_or_else(|| not_installed(id))?;
+        let is_new = app.pinned != is_pinned;
+        app.pinned = is_pinned;
+        if is_new {
+            record.write(&self.places)?;
+        }
+        Ok(is_new)
+    }
+
     pub fn status(&self, id: &str) -> Result<Status> {
         let record = Record::read(&self.places)?;
         Ok(self.status_of(id, record.app(id)?.clone()))
@@ -88,7 +105,10 @@ impl VlyGet {
     pub(crate) fn status_of(&self, id: &str, app: App) -> Status {
         let actual = self.actual(id, &app);
         let is_running = !process::inside(&self.places.app(id)).is_empty();
-        Status { id: id.into(), app, actual, is_running }
+        let advice = Advice::NotListed;
+        let mut status = Status { id: id.into(), app, actual, is_running, advice };
+        status.advice = self.advice(id, status.version().unwrap_or(status.app.active.version));
+        status
     }
 
     pub(crate) fn actual(&self, id: &str, app: &App) -> Actual {

@@ -5,7 +5,7 @@ use std::fmt;
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Each has its own exit code, which docs/exit-codes.md lists. They never change meaning.
-/// 6, 9 and 11 are for the catalog and `doctor`.
+/// 11 is for `doctor`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Failed,
@@ -13,8 +13,10 @@ pub enum Kind {
     NotFound,
     Untrusted,
     NeedsAnswer,
+    Network,
     Busy,
     AppRunning,
+    Withdrawn,
     Conflict,
     Cancelled,
 }
@@ -27,8 +29,10 @@ impl Kind {
             Kind::NotFound => 3,
             Kind::Untrusted => 4,
             Kind::NeedsAnswer => 5,
+            Kind::Network => 6,
             Kind::Busy => 7,
             Kind::AppRunning => 8,
+            Kind::Withdrawn => 9,
             Kind::Conflict => 10,
             Kind::Cancelled => 12,
         }
@@ -42,8 +46,10 @@ impl Kind {
             Kind::NotFound => "not-found",
             Kind::Untrusted => "untrusted",
             Kind::NeedsAnswer => "needs-answer",
+            Kind::Network => "network",
             Kind::Busy => "busy",
             Kind::AppRunning => "app-running",
+            Kind::Withdrawn => "withdrawn",
             Kind::Conflict => "conflict",
             Kind::Cancelled => "cancelled",
         }

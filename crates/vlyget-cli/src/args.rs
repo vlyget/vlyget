@@ -6,11 +6,18 @@ use vlyget_core::{Error, Kind, Result};
 pub const HELP: &str = "\
 VlyGet installs and updates vlyth's apps.
 
-  vlyget install FILE.vly        Install or update an app from a file
+  vlyget search [TEXT]           Look for apps in the catalog
+  vlyget info APP                Show more about an app
+  vlyget install APP...          Install apps by name, a version as APP@1.2.3, or .vly files
+  vlyget update                  Show which apps have a newer version
+  vlyget update APP | --all      Update one app, or all of them
   vlyget uninstall APP           Remove an app. Its settings stay, unless you add --purge
-  vlyget rollback APP            Go back to the version before this one
   vlyget list                    Show what's installed
-  vlyget info APP                Show more about an installed app
+  vlyget rollback APP            Go back to the version before this one
+  vlyget pin APP                 Make update leave an app alone, until: vlyget unpin APP
+  vlyget refresh                 Get the newest catalog now
+  vlyget export FILE             Save which apps are installed, with their pins
+  vlyget import FILE             Install the apps from such a list
   vlyget inspect FILE.vly        Check a file and show what's in it
   vlyget unpack FILE.vly FOLDER  Get the files out without installing them
 
@@ -25,17 +32,53 @@ VlyGet installs and updates vlyth's apps.
   --purge         With uninstall: also delete the app's settings
 ";
 
-/// Each command, how many values it needs, and which options it has besides --json and --quiet.
-const COMMANDS: &[(&str, usize, &[&str])] = &[
-    ("install", 1, &["yes", "dry-run", "force", "allow-older", "repair", "keep-both"]),
-    ("uninstall", 1, &["yes", "dry-run", "force", "purge"]),
-    ("rollback", 1, &["yes", "dry-run", "force"]),
-    ("list", 0, &[]),
-    ("info", 1, &[]),
-    ("inspect", 1, &[]),
-    ("unpack", 2, &[]),
-    ("help", 0, &[]),
-    ("version", 0, &[]),
+/// For commands that take any number of values.
+const MANY: usize = usize::MAX;
+
+struct Command {
+    name: &'static str,
+    /// How many values it needs, at least and at most.
+    values: (usize, usize),
+    /// Besides --json and --quiet.
+    options: &'static [&'static str],
+}
+
+const fn command(name: &'static str, least: usize, most: usize, options: &'static [&'static str]) -> Command {
+    Command { name, values: (least, most), options }
+}
+
+const COMMANDS: &[Command] = &[
+    command("search", 0, MANY, &[]),
+    command("info", 1, 1, &[]),
+    command("install", 1, MANY, &["yes", "dry-run", "force", "allow-older", "repair", "keep-both"]),
+    command("update", 0, 1, &["yes", "dry-run", "force", "allow-older", "all"]),
+    command("uninstall", 1, 1, &["yes", "dry-run", "force", "purge"]),
+    command("list", 0, 0, &[]),
+    command("rollback", 1, 1, &["yes", "dry-run", "force"]),
+    command("pin", 1, 1, &[]),
+    command("unpin", 1, 1, &[]),
+    command("refresh", 0, 0, &[]),
+    command("export", 1, 1, &["yes"]),
+    command("import", 1, 1, &["yes", "dry-run", "force"]),
+    command("inspect", 1, 1, &[]),
+    command("unpack", 2, 2, &[]),
+    command("help", 0, 0, &[]),
+    command("version", 0, 0, &[]),
+];
+
+const OPTIONS: &[&str] = &[
+    "yes",
+    "quiet",
+    "help",
+    "version",
+    "json",
+    "dry-run",
+    "force",
+    "allow-older",
+    "repair",
+    "keep-both",
+    "purge",
+    "all",
 ];
 
 #[derive(Debug, Default)]
@@ -51,6 +94,7 @@ pub struct Args {
     pub repair: bool,
     pub keep_both: bool,
     pub purge: bool,
+    pub all: bool,
 }
 
 impl Args {
@@ -63,29 +107,17 @@ impl Args {
     fn parse(mut parser: lexopt::Parser) -> std::result::Result<Self, String> {
         let mut args = Self::default();
         let mut used = Vec::new();
-        let (mut is_help, mut is_version) = (false, false);
         while let Some(arg) = parser.next().map_err(|error| error.to_string())? {
-            let option = match arg {
+            used.push(match arg {
                 Short('y') => "yes",
                 Short('q') => "quiet",
                 Short('h') => "help",
                 Short('V') => "version",
-                Long(name) => {
-                    let known = [
-                        "yes",
-                        "quiet",
-                        "help",
-                        "version",
-                        "json",
-                        "dry-run",
-                        "force",
-                        "allow-older",
-                        "repair",
-                        "keep-both",
-                        "purge",
-                    ];
-                    *known.iter().find(|known| **known == name).ok_or_else(|| format!("There's no option --{name}"))?
-                }
+                Short(name) => return Err(format!("There's no option -{name}")),
+                Long(name) => *OPTIONS
+                    .iter()
+                    .find(|known| **known == name)
+                    .ok_or_else(|| format!("There's no option --{name}"))?,
                 Value(value) => {
                     let value = value.string().map_err(|error| error.to_string())?;
                     if args.command.is_empty() {
@@ -95,38 +127,45 @@ impl Args {
                     }
                     continue;
                 }
-                Short(name) => return Err(format!("There's no option -{name}")),
-            };
-            match option {
-                "yes" => args.yes = true,
-                "quiet" => args.quiet = true,
-                "json" => args.json = true,
-                "dry-run" => args.dry_run = true,
-                "force" => args.force = true,
-                "allow-older" => args.allow_older = true,
-                "repair" => args.repair = true,
-                "keep-both" => args.keep_both = true,
-                "purge" => args.purge = true,
-                "help" => is_help = true,
-                _ => is_version = true,
-            }
-            used.push(option);
+            });
         }
-        if is_help || is_version || args.command.is_empty() {
-            args.command = if is_version { "version" } else { "help" }.into();
+        let has = |option| used.contains(&option);
+        args.json = has("json");
+        args.quiet = has("quiet");
+        args.yes = has("yes");
+        args.dry_run = has("dry-run");
+        args.force = has("force");
+        args.allow_older = has("allow-older");
+        args.repair = has("repair");
+        args.keep_both = has("keep-both");
+        args.purge = has("purge");
+        args.all = has("all");
+        if has("help") || has("version") || args.command.is_empty() {
+            args.command = if has("version") { "version" } else { "help" }.into();
             args.values.clear();
             return Ok(args);
         }
-        let (name, count, options) = COMMANDS
-            .iter()
-            .find(|(name, ..)| *name == args.command)
-            .ok_or_else(|| format!("There's no command {:?}", args.command))?;
-        if let Some(option) = used.iter().find(|used| !["json", "quiet"].contains(used) && !options.contains(used)) {
+
+        let command = COMMANDS.iter().find(|command| command.name == args.command);
+        let command = command.ok_or_else(|| format!("There's no command {:?}", args.command))?;
+        let name = command.name;
+        if let Some(option) =
+            used.iter().find(|used| !["json", "quiet"].contains(used) && !command.options.contains(used))
+        {
             return Err(format!("\"vlyget {name}\" has no option --{option}"));
         }
-        if args.values.len() != *count {
-            let needs = ["nothing", "one name or file", "a file and a folder"][*count];
+        let (least, most) = command.values;
+        if !(least..=most).contains(&args.values.len()) {
+            let needs = match (least, most) {
+                (_, 0) => "nothing",
+                (0, _) => "at most one name",
+                (_, 2) => "a file and a folder",
+                _ => "a name or a file",
+            };
             return Err(format!("\"vlyget {name}\" needs {needs} after it"));
+        }
+        if args.all && !args.values.is_empty() {
+            return Err("\"vlyget update\" needs a name or --all, and not both".into());
         }
         Ok(args)
     }
@@ -142,17 +181,22 @@ mod tests {
 
     #[test]
     fn commands_and_options() {
-        let args = parse("install a.vly -y --json").unwrap();
-        assert!(args.command == "install" && args.values == ["a.vly"] && args.yes && args.json && !args.quiet);
+        let args = parse("install a.vly b -y --json").unwrap();
+        assert!(args.command == "install" && args.values == ["a.vly", "b"] && args.yes && args.json && !args.quiet);
         assert_eq!(parse("").unwrap().command, "help");
         assert_eq!(parse("install --help").unwrap().command, "help");
         assert_eq!(parse("--version").unwrap().command, "version");
+        assert!(parse("update").is_ok() && parse("update --all").unwrap().all && parse("search a b").is_ok());
         for wrong in [
             "install",
-            "install a b",
             "list a",
             "list --yes",
             "uninstall a --repair",
+            "uninstall a b",
+            "update a b",
+            "update a --all",
+            "pin",
+            "unpack a",
             "other",
             "install a --nope",
             "-x",
@@ -162,9 +206,12 @@ mod tests {
     }
 
     #[test]
-    fn the_help_has_every_command() {
-        for (name, ..) in &COMMANDS[..COMMANDS.len() - 2] {
-            assert!(HELP.contains(&format!("vlyget {name}")), "{name}");
+    fn the_help_has_everything() {
+        for command in COMMANDS.iter().filter(|command| !["help", "version"].contains(&command.name)) {
+            assert!(HELP.contains(&format!("vlyget {}", command.name)), "{}", command.name);
+        }
+        for option in OPTIONS.iter().filter(|option| !["help", "version"].contains(option)) {
+            assert!(HELP.contains(&format!("--{option}")), "{option}");
         }
     }
 }

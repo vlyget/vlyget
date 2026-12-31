@@ -1,17 +1,22 @@
-//! For the developer: creates keys, and makes and checks signed packages. It never uploads anything.
+//! For the developer: creates keys, makes signed packages and the signed catalog, and checks them. It never
+//! uploads anything.
 
+mod catalog;
 mod key;
 mod pack;
+mod site;
 
 use lexopt::prelude::*;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use vlyget_core::envelope::hex;
+use vlyget_core::time::{Day, Time};
 use vlyget_core::trust::{Purpose, Trust};
 use vlyget_core::{Error, Kind, Package, Result, Version};
 
 const HELP: &str = "\
-Makes signed packages for VlyGet. It never uploads anything.
+Makes signed packages and the catalog for VlyGet. It never uploads anything.
 
 vlyget-publish keygen --kind package|catalog --out FILE.vlykey [--owner NAME]
     Creates a private key that's protected with a passphrase. Do this once for each kind.
@@ -20,14 +25,36 @@ vlyget-publish pack FOLDER --key FILE.vlykey [--manifest vlyget.json] [--version
     Turns the files of an app into a signed package. Without --manifest it uses vlyget.json in
     FOLDER, and --version takes the place of the version in there.
 
-vlyget-publish verify FILE.vly
-    Checks a package in the same way as VlyGet does.
+vlyget-publish add URL [--keywords a,b] [--released 2027-01-31]
+    Downloads a published package, checks it, and adds it to the draft of the catalog.
+
+vlyget-publish withdraw APP VERSION --reason TEXT
+    Marks a version as withdrawn in the draft, so that nobody installs it any more.
+
+vlyget-publish sign-catalog --key FILE.vlykey [--days 90] [--serial 1]
+    Shows what changed since the last catalog, and signs the draft once you agree. Only the first
+    catalog needs --serial.
+
+vlyget-publish site --out FOLDER
+    Makes the website from the signed catalog.
+
+vlyget-publish verify FILE
+    Checks a package or a catalog in the same way as VlyGet does.
+
+add, withdraw, sign-catalog and site use the folder \"catalog\", or the one after --catalog.
 ";
 
 #[derive(Default)]
 struct Args {
     command: Option<String>,
     path: Option<PathBuf>,
+    second: Option<String>,
+    catalog: Option<PathBuf>,
+    keywords: Option<String>,
+    released: Option<Day>,
+    reason: Option<String>,
+    days: Option<u32>,
+    serial: Option<u64>,
     kind: Option<String>,
     owner: Option<String>,
     key: Option<PathBuf>,
@@ -61,9 +88,16 @@ fn read_args() -> std::result::Result<Args, lexopt::Error> {
             Long("key") => args.key = Some(parser.value()?.into()),
             Long("manifest") => args.manifest = Some(parser.value()?.into()),
             Long("version") => args.version = Some(parser.value()?.parse()?),
+            Long("catalog") => args.catalog = Some(parser.value()?.into()),
+            Long("keywords") => args.keywords = Some(parser.value()?.string()?),
+            Long("released") => args.released = Some(parser.value()?.parse()?),
+            Long("reason") => args.reason = Some(parser.value()?.string()?),
+            Long("days") => args.days = Some(parser.value()?.parse()?),
+            Long("serial") => args.serial = Some(parser.value()?.parse()?),
             Long("out") => args.out = Some(parser.value()?.into()),
             Value(value) if args.command.is_none() => args.command = Some(value.string()?),
             Value(value) if args.path.is_none() => args.path = Some(value.into()),
+            Value(value) if args.second.is_none() => args.second = Some(value.string()?),
             _ => return Err(arg.unexpected()),
         }
     }
@@ -71,6 +105,8 @@ fn read_args() -> std::result::Result<Args, lexopt::Error> {
 }
 
 fn run(args: Args) -> Result<()> {
+    let folder = args.catalog.clone().unwrap_or("catalog".into());
+    let first = || args.path.as_deref().ok_or_else(|| usage("What should it be about?"));
     match args.command.as_deref() {
         None | Some("help") => {
             print!("{HELP}");
@@ -78,7 +114,27 @@ fn run(args: Args) -> Result<()> {
         }
         Some("keygen") => keygen(&args),
         Some("pack") => pack(&args),
-        Some("verify") => verify(args.path.as_deref().ok_or_else(|| usage("Which file?"))?),
+        Some("add") => catalog::add(
+            &folder,
+            first()?.to_str().unwrap_or_default(),
+            args.keywords.as_deref(),
+            args.released.unwrap_or_else(|| Time::now().day()),
+        ),
+        Some("withdraw") => {
+            let version = args.second.as_deref().ok_or_else(|| usage("Which version?"))?;
+            let version = version.parse().map_err(|problem| usage(format!("{problem}.")))?;
+            let reason = args.reason.as_deref().ok_or_else(|| usage("Use --reason to say why."))?;
+            catalog::withdraw(&folder, first()?.to_str().unwrap_or_default(), version, reason)
+        }
+        Some("sign-catalog") => {
+            let key = args.key.as_ref().ok_or_else(|| usage("Use --key to say which key to sign with."))?;
+            catalog::sign(&folder, key, args.days.unwrap_or(90), args.serial)
+        }
+        Some("site") => {
+            let out = args.out.as_ref().ok_or_else(|| usage("Use --out to say where the website should go."))?;
+            site::make(&folder, out)
+        }
+        Some("verify") => verify(first()?),
         Some(other) => Err(usage(format!("There's no command {other:?}."))),
     }
 }
@@ -145,7 +201,9 @@ fn pack(args: &Args) -> Result<()> {
     if trust.keys().contains(&key.public) {
         Package::open(&out, &trust)?.check()?;
         println!("  VlyGet accepts it");
-        println!("\nTo publish it, upload {} to the release of this version on {}", out.display(), header.homepage);
+        println!("\nTo publish it:");
+        println!("  1. Upload {} to the release of this version on {}", out.display(), header.homepage);
+        println!("  2. vlyget-publish add <its public address>");
     } else {
         eprintln!("\nWarning: this VlyGet doesn't trust the key {} yet, so it can't install this.", key.public.id());
         eprintln!("Add the key to crates/vlyget-core/trusted-keys.txt and build VlyGet again.");
@@ -154,6 +212,12 @@ fn pack(args: &Args) -> Result<()> {
 }
 
 fn verify(path: &Path) -> Result<()> {
+    let mut start = [0; 6];
+    let is_catalog = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut start)).is_ok()
+        && start == *Purpose::Catalog.magic();
+    if is_catalog {
+        return catalog::verify(path);
+    }
     let package = Package::open(path, &Trust::built_in())?;
     package.check()?;
     let header = &package.header;

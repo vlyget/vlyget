@@ -37,6 +37,9 @@ pub struct App {
     /// What `current` leads to.
     pub active: Kept,
     pub previous: Option<Kept>,
+    /// Whether `update` leaves it alone.
+    #[serde(default)]
+    pub pinned: bool,
     pub installed: Time,
     #[serde(default)]
     pub setup: Applied,

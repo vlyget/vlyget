@@ -770,6 +770,7 @@ name = "vlyget-cli"
 version = "0.1.0"
 dependencies = [
  "lexopt",
+ "serde",
  "serde_json",
  "vlyget-core",
  "winresource",
