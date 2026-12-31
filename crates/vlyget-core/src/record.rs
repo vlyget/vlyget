@@ -71,7 +71,8 @@ pub struct Applied {
     #[serde(default)]
     pub shortcut: Option<String>,
     #[serde(default)]
-    pub commands: Vec<String>,
+    /// Each with the SHA-256 of its launcher, to notice if something else took its place.
+    pub commands: BTreeMap<String, String>,
 }
 
 impl Default for Record {

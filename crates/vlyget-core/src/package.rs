@@ -83,7 +83,8 @@ impl Package {
     /// Unpacks into a folder that doesn't exist yet or is empty, for someone who wants to look at the files.
     pub fn unpack_for_user(&self, folder: &Path, observer: &mut dyn Observer) -> Result<()> {
         let folder = std::path::absolute(folder).doing(|| format!("use {}", folder.display()))?;
-        if transaction::exists(&folder) && std::fs::remove_dir(&folder).is_err() {
+        let is_there = transaction::exists(&folder);
+        if is_there && !std::fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_none()) {
             let what = format!("{} already exists and isn't an empty folder.", folder.display());
             return Err(Error::new(Kind::Conflict, what, "Choose another folder."));
         }
@@ -91,7 +92,17 @@ impl Package {
         let name = format!("{}.{}", folder.file_name().unwrap_or_default().to_string_lossy(), transaction::new_name());
         let new = folder.with_file_name(name);
         let result = self.unpack(&new, observer).and_then(|()| {
-            transaction::retry(|| std::fs::rename(&new, &folder)).doing(|| format!("create {}", folder.display()))
+            let publish = || {
+                if is_there {
+                    std::fs::remove_dir(&folder)?; // only works while it's empty
+                }
+                transaction::retry(|| std::fs::rename(&new, &folder)).inspect_err(|_| {
+                    if is_there {
+                        let _ = std::fs::create_dir(&folder);
+                    }
+                })
+            };
+            publish().doing(|| format!("create {}", folder.display()))
         });
         if result.is_err() {
             let _ = transaction::remove(&new);

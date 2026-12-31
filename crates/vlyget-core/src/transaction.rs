@@ -61,9 +61,14 @@ impl Undo {
             Undo::Junction { path, target: None } => junction::remove(path),
             Undo::Value { key, name, value: Some(value) } => registry::write(key, name, value),
             Undo::Value { key, name, value: None } => registry::delete_value(key, name),
-            Undo::Key { key, values } => {
-                registry::delete_key(key)?;
-                values.iter().flatten().try_for_each(|(name, value)| registry::write(key, name, value))
+            Undo::Key { key, values: None } => registry::delete_key(key),
+            Undo::Key { key, values: Some(old) } => {
+                for (name, _) in registry::values(key)?.unwrap_or_default() {
+                    if !old.iter().any(|(old, _)| *old == name) {
+                        registry::delete_value(key, &name)?;
+                    }
+                }
+                old.iter().try_for_each(|(name, value)| registry::write(key, name, value))
             }
         }
     }
@@ -239,16 +244,16 @@ impl<'a> Transaction<'a> {
         })
     }
 
-    /// Replaces a whole key, or removes it.
+    /// Sets values in a key and leaves others alone, or removes the whole key.
     pub fn key(&mut self, key: &str, values: Option<&[(&str, Value)]>) -> Result<()> {
         let what = || format!("change {key} in the registry");
         let old = registry::values(key).doing(what)?;
         if old.is_none() && values.is_none() {
             return Ok(());
         }
-        self.step(Undo::Key { key: key.into(), values: old }, what, || {
-            registry::delete_key(key)?;
-            values.iter().copied().flatten().try_for_each(|(name, value)| registry::write(key, name, value))
+        self.step(Undo::Key { key: key.into(), values: old }, what, || match values {
+            Some(values) => values.iter().try_for_each(|(name, value)| registry::write(key, name, value)),
+            None => registry::delete_key(key),
         })
     }
 
@@ -308,14 +313,20 @@ pub fn recover(places: &Places, observer: &mut dyn Observer) -> Result<()> {
 
 fn undo(places: &Places) -> std::result::Result<(), String> {
     let path = places.journal();
-    let Ok(json) = std::fs::read(&path) else {
-        clean_up(places);
-        return Ok(());
+    let json = match std::fs::read(&path) {
+        Ok(json) => json,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            clean_up(places);
+            return Ok(());
+        }
+        // The work folder may have the only copy of something, so it has to stay.
+        Err(error) => return Err(format!("{} can't be read: {error}", path.display())),
     };
     let journal: Journal =
         serde_json::from_slice(&json).map_err(|error| format!("{} is damaged: {error}", path.display()))?;
-    let is_complete = std::fs::read(places.record())
-        .is_ok_and(|json| Record::parse(&json).is_ok_and(|record| record.change == journal.change));
+    // Without knowing this, undoing could be as wrong as not undoing.
+    let record = Record::read(places).map_err(|error| error.what.trim_end_matches('.').to_string())?;
+    let is_complete = record.change == journal.change;
     if !is_complete {
         // Everything is tried, so that as much as possible works again.
         let problems: Vec<String> =

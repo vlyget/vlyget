@@ -21,10 +21,11 @@ Small ones that were made while building. The newest are at the end.
 
 - **Every change is one transaction.** How to undo a step is written to `pending.json` before the step. A
   failure undoes everything, and so does the next VlyGet if the first one was killed.
-- **`current` is changed in place**, which NTFS does in one step. The exceptions are repairing the active version
-  and rolling back an app that updated itself: the new folder needs the old one's name, so `current` leads
-  nowhere for a moment. If the power goes out right then, the next VlyGet command that changes something fixes it.
+- **`current` is changed in place**, which NTFS does in one step. To repair the active version, or to roll back an
+  app that updated itself, the new folder needs the old one's name. `current` then leads to a second, complete
+  copy in the meantime, so the app works at every moment.
 - **Only one earlier version is kept.**
+- **`--purge` is part of the same transaction.** If one settings folder is in use, nothing is removed.
 - **Files that an app left in its own folder aren't deleted.** They're moved to `VlyGet\kept\<app>`, because
   they could be settings or saves. `--purge` deletes those too. Leftovers of the app's own updater are an exception.
 - **The entry in Windows' list is recognised by its folder**, not by all of its values, because apps update

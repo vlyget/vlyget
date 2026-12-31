@@ -69,12 +69,13 @@ fn from_start_to_finish() {
 
     // Its terminal command, which gets exactly what was typed.
     use std::os::windows::process::CommandExt;
-    let launcher = pc.places.commands().join("dummy.exe");
+    let launcher = pc.folder.join("dummy ü.exe");
     std::fs::copy(env!("CARGO_BIN_EXE_vlyget-launcher"), &launcher).unwrap();
+    std::fs::copy(pc.places.commands().join("dummy.launch"), launcher.with_extension("launch")).unwrap();
     let raw = r#"--say "a b" "c\\" d"e"f *"#;
     let output = Command::new(&launcher).raw_arg(raw).output().unwrap();
     assert!(output.status.success(), "it has a window, so the terminal doesn't wait");
-    std::fs::write(pc.places.commands().join("dummy.launch"), "C:\\Windows\\System32\\cmd.exe").unwrap();
+    std::fs::write(launcher.with_extension("launch"), "C:\\Windows\\System32\\cmd.exe").unwrap();
     let output = Command::new(&launcher).raw_arg(r#"/c echo "a  b" %OS%& exit 7"#).output().unwrap();
     assert_eq!(
         (output.status.code(), String::from_utf8(output.stdout).unwrap().trim()),
@@ -118,6 +119,8 @@ fn files_that_arent_trusted() {
     assert!(pc.folder.join("out ü/app.exe").exists() && !pc.places.record().exists());
     pc.json(&["unpack", "a.vly", "out ü"], Kind::Conflict.exit_code());
 
+    // An empty folder that was there stays, also if the package is damaged.
+    std::fs::create_dir(pc.folder.join("empty")).unwrap();
     let mut damaged_file = good.clone();
     *damaged_file.last_mut().unwrap() ^= 1;
     let mut damaged_header = good.clone();
@@ -130,9 +133,15 @@ fn files_that_arent_trusted() {
         let said = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.code() == Some(4) && said.contains("NOT TRUSTED") && !said.contains("Dummy"), "{said}");
         assert!(output.stdout.is_empty());
-        for command in [&["inspect", "a.vly"][..], &["unpack", "a.vly", "other"], &["install", "a.vly", "-y"]] {
+        for command in [
+            &["inspect", "a.vly"][..],
+            &["unpack", "a.vly", "other"],
+            &["unpack", "a.vly", "empty"],
+            &["install", "a.vly", "-y"],
+        ] {
             assert_eq!(pc.json(command, 4)["error"]["code"], "untrusted");
         }
+        assert!(pc.folder.join("empty").exists());
         assert!(!pc.folder.join("other").exists() && pc.json(&["list"], 0)["apps"] == json!([]));
     }
 }
@@ -157,6 +166,16 @@ fn two_at_once() {
 /// Ends VlyGet at every step of an update, as if the power went out.
 #[test]
 fn stopped_in_the_middle() {
+    stopped_everywhere(false);
+}
+
+/// The same for a repair, where the new folder has the name of the old one.
+#[test]
+fn stopped_in_the_middle_of_a_repair() {
+    stopped_everywhere(true);
+}
+
+fn stopped_everywhere(repairs: bool) {
     let one_by_one = std::sync::atomic::AtomicU32::new(1);
     let last = std::sync::atomic::AtomicU32::new(u32::MAX);
     std::thread::scope(|scope| {
@@ -167,7 +186,7 @@ fn stopped_in_the_middle() {
                     if step > last.load(std::sync::atomic::Ordering::Relaxed) {
                         return;
                     }
-                    if !stop_at(step) {
+                    if !stop_at(step, repairs) {
                         last.fetch_min(step, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
@@ -178,15 +197,21 @@ fn stopped_in_the_middle() {
 }
 
 /// False if there's no such step.
-fn stop_at(step: u32) -> bool {
-    let pc = Pc::new(&format!("stop {step}"));
+fn stop_at(step: u32, repairs: bool) -> bool {
+    let pc = Pc::new(&format!("stop {repairs} {step}"));
     let vlyget = VlyGet::new(pc.places.clone());
     for version in [Version(1, 0, 0), Version(2, 0, 0)] {
         let path = pc.make("a.vly", version, |_| {});
         vlyget.install(&vlyget.open(&path).unwrap(), Default::default(), &mut Silent).unwrap();
     }
-    pc.make("a.vly", Version(3, 0, 0), |_| {});
-    let output = pc.command(&["install", "a.vly", "-y"]).env("VLYGET_TEST_CRASH", step.to_string()).output().unwrap();
+    if !repairs {
+        pc.make("a.vly", Version(3, 0, 0), |_| {});
+    }
+    let output = pc
+        .command(&["install", "a.vly", "-y", "--repair"])
+        .env("VLYGET_TEST_CRASH", step.to_string())
+        .output()
+        .unwrap();
     if output.status.success() {
         return false;
     }
@@ -199,7 +224,7 @@ fn stop_at(step: u32) -> bool {
     pc.json(&["list"], 0);
 
     // The next change first undoes that one, or notices that it was complete.
-    let was_complete = pc.json(&["list"], 0)["apps"][0]["version"] == "3.0.0";
+    let was_complete = !repairs && pc.json(&["list"], 0)["apps"][0]["version"] == "3.0.0";
     let done = pc.json(&["rollback", "app", "-y"], 0);
     assert_eq!(done["version"], if was_complete { "2.0.0" } else { "1.0.0" }, "step {step}: {done}");
     assert!(!pc.places.journal().exists() && !pc.places.work().exists(), "step {step}");

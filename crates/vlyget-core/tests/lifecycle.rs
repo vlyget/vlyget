@@ -544,3 +544,66 @@ fn many_at_once() {
     });
     assert_eq!(pc.vlyget.list().unwrap().len(), 6);
 }
+
+#[test]
+fn what_was_there_before_vlyget_stays() {
+    let pc = Pc::new("before");
+    let places = &pc.vlyget.places;
+    let theirs = places.version("app", V1);
+    std::fs::create_dir_all(&theirs).unwrap();
+    std::fs::write(theirs.join("mine.txt"), "mine").unwrap();
+    let one = pc.make(V1, with_everything);
+    pc.vlyget.install(&one, PLAIN, &mut Silent).unwrap_err();
+    assert_eq!(std::fs::read(theirs.join("mine.txt")).unwrap(), b"mine");
+    std::fs::remove_dir_all(&theirs).unwrap();
+
+    let key = places.uninstall_key("app");
+    registry::write(&format!("{key}\\More"), "a", &Value::number(1)).unwrap();
+    assert_eq!(kind(pc.vlyget.install(&one, PLAIN, &mut Silent)), Kind::Conflict);
+    assert!(registry::exists(&format!("{key}\\More")));
+    registry::delete_key(&key).unwrap();
+
+    // A command that something else replaced.
+    pc.vlyget.install(&one, PLAIN, &mut Silent).unwrap();
+    let command = places.commands().join("dummy.exe");
+    std::fs::write(&command, "mine").unwrap();
+    assert_eq!(kind(pc.vlyget.install(&pc.make(V2, with_everything), PLAIN, &mut Silent)), Kind::Conflict);
+    pc.vlyget.uninstall("app", false, PLAIN, &mut Silent).unwrap();
+    assert_eq!(std::fs::read(&command).unwrap(), b"mine");
+}
+
+#[test]
+fn settings_that_are_in_use_stop_a_purge() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let pc = Pc::new("purge in use");
+    let settings = pc.vlyget.places.roaming.join("Dummy");
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::write(settings.join("a.txt"), "").unwrap();
+    pc.vlyget
+        .install(&pc.make(V1, |details| details["dataFolders"] = json!(["%APPDATA%\\Dummy"])), PLAIN, &mut Silent)
+        .unwrap();
+    let before = pc.everything();
+    let open = std::fs::File::options().read(true).share_mode(0).open(settings.join("a.txt")).unwrap();
+    pc.vlyget.uninstall("app", true, PLAIN, &mut Silent).unwrap_err();
+    assert_same(pc.everything(), &before, "it should have changed nothing");
+    drop(open);
+    stops_everywhere(&pc, |watch| pc.vlyget.uninstall("app", true, PLAIN, watch).map(|_| ()));
+    assert!(!settings.exists());
+}
+
+#[test]
+fn a_journal_that_cant_be_read_keeps_everything() {
+    let pc = Pc::new("journal");
+    pc.install(V1);
+    let places = &pc.vlyget.places;
+    let only_copy = places.work().join("x\\old-1");
+    std::fs::create_dir_all(&only_copy).unwrap();
+    let two = pc.make(V2, |_| {});
+    let record = std::fs::read(places.record()).unwrap();
+    for (journal, installed) in [("damaged", &record[..]), (r#"{"change":"x","undo":[]}"#, b"damaged")] {
+        std::fs::write(places.journal(), journal).unwrap();
+        std::fs::write(places.record(), installed).unwrap();
+        pc.vlyget.install(&two, PLAIN, &mut Silent).unwrap_err();
+        assert!(only_copy.exists() && places.journal().exists());
+    }
+}

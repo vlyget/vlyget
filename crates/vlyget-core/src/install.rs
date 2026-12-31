@@ -355,6 +355,11 @@ impl VlyGet {
         // Usually the old version stays where it is until `current` leads to the new one.
         let is_in_the_way = old.as_ref().is_some_and(|(active, _)| active.version == target);
         if is_in_the_way {
+            // Until the new one has its place, `current` leads to a second copy of it. So the app works at
+            // every moment, even if the power goes out.
+            let meanwhile = txn.work.join("meanwhile");
+            package.unpack(&meanwhile, txn.observer)?;
+            txn.junction(&self.places.current(id), &meanwhile)?;
             leave(txn)?;
         }
         if let Some(other) =
@@ -362,7 +367,8 @@ impl VlyGet {
         {
             self.discard(txn, id, other)?;
         }
-        txn.replace(staged, &folder(target))?;
+        // Whatever else is there isn't VlyGet's, and stops this.
+        txn.move_to(staged, &folder(target))?;
         txn.junction(&self.places.current(id), &folder(target))?;
         if !is_in_the_way {
             leave(txn)?;
@@ -464,33 +470,28 @@ impl VlyGet {
                 }
             }
             txn.observer.step(format!("Removing {}", header.name));
-            for kept in [Some(&status.app.active), status.app.previous.as_ref()].into_iter().flatten() {
-                self.discard(&mut txn, id, kept)?;
+            if !purge {
+                for kept in [Some(&status.app.active), status.app.previous.as_ref()].into_iter().flatten() {
+                    self.discard(&mut txn, id, kept)?;
+                }
             }
             // With `current` and the packages.
             txn.move_aside(&self.places.app(id))?;
             setup::remove(&self.places, &mut txn, &mut record, id, &status.app.setup)?;
             record.apps.remove(id);
-            Ok(())
-        })();
-        self.finish(txn, &mut record, result, id, &running)?;
-
-        let base = |is_roaming| if is_roaming { &self.places.roaming } else { &self.places.local };
-        let folders = header.folders().into_iter().map(|folder| base(folder.is_roaming).join(folder.path));
-        let folders: Vec<PathBuf> =
-            folders.chain([self.places.kept_files(id)]).filter(|folder| exists(folder)).collect();
-        let mut removed =
-            Removed { name: header.name.clone(), version: status.version(), left: Vec::new(), purged: Vec::new() };
-        for folder in folders {
-            if !purge {
-                removed.left.push(folder);
-            } else if let Err(error) = transaction::remove(&folder) {
-                observer.warn(format!("Could not remove {}: {error}", folder.display()));
-                removed.left.push(folder);
-            } else {
-                removed.purged.push(folder);
+            let base = |is_roaming| if is_roaming { &self.places.roaming } else { &self.places.local };
+            let folders = header.folders().into_iter().map(|folder| base(folder.is_roaming).join(folder.path));
+            let folders = folders.chain([self.places.kept_files(id)]).filter(|folder| exists(folder));
+            let folders: Vec<PathBuf> = folders.collect();
+            if purge {
+                // Part of the change, so that they're all deleted or all still there.
+                folders.iter().try_for_each(|folder| txn.move_aside(folder).map(|_| ()))?;
             }
-        }
+            Ok(folders)
+        })();
+        let (folders, _) = self.finish(txn, &mut record, result, id, &running)?;
+        let (left, purged) = if purge { (Vec::new(), folders) } else { (folders, Vec::new()) };
+        let removed = Removed { name: header.name.clone(), version: status.version(), left, purged };
         let _ = std::fs::remove_dir(self.places.root.join("kept"));
         self.warn_about_startup(id, &header.name, observer);
         Ok(removed)

@@ -279,7 +279,7 @@ fn info(vlyget: &VlyGet, id: &str, screen: &mut Screen) -> Result<()> {
         facts.push(("Previous", format!("{} (vlyget rollback {id})", previous.version)));
     }
     if !app.setup.commands.is_empty() {
-        facts.push(("Commands", app.setup.commands.join(", ")));
+        facts.push(("Commands", app.setup.commands.keys().cloned().collect::<Vec<_>>().join(", ")));
     }
     if header.updates_itself() {
         facts.push(("Updates", "It can also update itself".into()));

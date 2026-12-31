@@ -8,9 +8,11 @@ use crate::places::Places;
 use crate::record::{Applied, Kept, Record};
 use crate::time::Time;
 use crate::transaction::{Transaction, exists};
-use crate::windows::registry::{self, Value};
+use crate::windows::registry::{self, Hive, Value};
 use crate::windows::{process, shortcut};
 use std::path::{Path, PathBuf};
+
+const ENTRY_CHANGED: &str = "The entry in Windows' installed apps was changed by something else, so it was left alone.";
 
 #[derive(Debug, Clone, Default)]
 pub struct Plan {
@@ -47,8 +49,9 @@ pub fn plan(places: &Places, record: &Record, header: &Header) -> Result<Plan> {
         }
     }
     for (name, program) in &header.setup.commands {
-        let owner = record.apps.iter().find(|(_, app)| app.setup.commands.contains(name)).map(|(id, _)| id);
-        if owner.is_none_or(|owner| *owner != header.id) {
+        let owner = record.apps.iter().find(|(_, app)| app.setup.commands.contains_key(name)).map(|(id, _)| id);
+        let own = record.apps.get(&header.id).and_then(|app| app.setup.commands.get(name));
+        if !own.is_some_and(|hash| is_our_command(places, &header.id, name, hash)) {
             let taken = |by: String| {
                 Error::new(
                     Kind::Conflict,
@@ -56,7 +59,7 @@ pub fn plan(places: &Places, record: &Record, header: &Header) -> Result<Plan> {
                     "Remove that first.",
                 )
             };
-            if let Some(owner) = owner {
+            if let Some(owner) = owner.filter(|owner| **owner != header.id) {
                 return Err(taken(owner.clone()));
             }
             if let Some(file) = command_files(places, name).iter().find(|file| exists(file)) {
@@ -67,6 +70,19 @@ pub fn plan(places: &Places, record: &Record, header: &Header) -> Result<Plan> {
             plan.warnings.push(format!("Typing \"{name}\" will still run {}, which comes first.", other.display()));
         }
         plan.commands.push((name.clone(), program.clone()));
+    }
+    if registry::exists(&places.uninstall_key(&header.id)) && !is_our_entry(places, &header.id) {
+        if !record.apps.contains_key(&header.id) {
+            return Err(Error::new(
+                Kind::Conflict,
+                format!(
+                    "Windows' installed apps already has an entry VlyGet.{} that isn't from this VlyGet.",
+                    header.id
+                ),
+                "Remove that app in Windows' settings first.",
+            ));
+        }
+        plan.warnings.push(ENTRY_CHANGED.into());
     }
     plan.adds_to_path = !plan.commands.is_empty() && !is_on_path(places)?;
     Ok(plan)
@@ -114,14 +130,15 @@ impl Plan {
             applied.shortcut = shortcut;
         }
 
-        for name in old.commands.iter().filter(|old| !self.commands.iter().any(|(name, _)| name == *old)) {
-            remove_command(places, txn, name)?;
+        for (name, hash) in old.commands.iter().filter(|(old, _)| !self.commands.iter().any(|(name, _)| name == *old)) {
+            remove_command(places, txn, &header.id, name, hash)?;
         }
         if !self.commands.is_empty() {
             let launcher = places.launcher();
             let launcher = std::fs::read(&launcher).map_err(|error| {
                 Error::failed(format!("Could not read {}: {error}", launcher.display()), "Install VlyGet again.")
             })?;
+            let hash = crate::package::hash(&launcher[..]).doing(|| "check the launcher".into())?;
             for (name, program) in &self.commands {
                 let [exe, launch] = command_files(places, name);
                 if std::fs::read(&exe).ok().as_ref() != Some(&launcher) {
@@ -129,7 +146,7 @@ impl Plan {
                 }
                 let target = current.join(windows_path(program));
                 txn.write_file(&launch, target.to_string_lossy().as_bytes())?;
-                applied.commands.push(name.clone());
+                applied.commands.insert(name.clone(), hash.clone());
             }
             if !is_on_path(places)? {
                 add_to_path(places, txn)?;
@@ -137,7 +154,9 @@ impl Plan {
             }
         }
 
-        list_in_windows(places, txn, kept)?;
+        if !registry::exists(&places.uninstall_key(&header.id)) || is_our_entry(places, &header.id) {
+            list_in_windows(places, txn, kept)?;
+        }
         Ok(applied)
     }
 }
@@ -147,8 +166,8 @@ pub fn remove(places: &Places, txn: &mut Transaction, record: &mut Record, id: &
     if let Some(path) = &applied.shortcut {
         remove_shortcut(places, txn, id, Path::new(path))?;
     }
-    for name in &applied.commands {
-        remove_command(places, txn, name)?;
+    for (name, hash) in &applied.commands {
+        remove_command(places, txn, id, name, hash)?;
     }
     let is_last = !record.apps.iter().any(|(other, app)| other != id && !app.setup.commands.is_empty());
     if is_last && record.added_to_path {
@@ -156,12 +175,11 @@ pub fn remove(places: &Places, txn: &mut Transaction, record: &mut Record, id: &
         record.added_to_path = false;
     }
     let key = places.uninstall_key(id);
-    let location = registry::read(&key, "InstallLocation").ok().flatten().and_then(|value| value.as_text());
-    // The app may have changed its own version in there, so only this decides whose it is.
-    if location.is_some_and(|location| fold(&location) == fold(&places.current(id).to_string_lossy())) {
+    let has_more = registry::subkeys(Hive::User, &key).is_ok_and(|keys| !keys.is_empty());
+    if is_our_entry(places, id) && !has_more {
         txn.key(&key, None)?;
     } else if registry::exists(&key) {
-        txn.observer.warn("The entry in Windows' installed apps was changed by something else, so it was left alone.");
+        txn.observer.warn(ENTRY_CHANGED);
     }
     Ok(())
 }
@@ -175,7 +193,26 @@ fn remove_shortcut(places: &Places, txn: &mut Transaction, id: &str, path: &Path
     Ok(())
 }
 
-fn remove_command(places: &Places, txn: &mut Transaction, name: &str) -> Result<()> {
+/// The app may have changed its own version in there, so only the folder decides whose it is.
+fn is_our_entry(places: &Places, id: &str) -> bool {
+    let location = registry::read(&places.uninstall_key(id), "InstallLocation").ok().flatten();
+    let location = location.and_then(|value| value.as_text());
+    location.is_some_and(|location| fold(&location) == fold(&places.current(id).to_string_lossy()))
+}
+
+/// Whether nothing else took the place of its files. Missing ones are fine.
+fn is_our_command(places: &Places, id: &str, name: &str, hash: &str) -> bool {
+    let [exe, launch] = command_files(places, name);
+    let is_exe = !exists(&exe) || crate::package::hash_file(&exe).is_ok_and(|found| found == hash);
+    let leads_to_it = |target: String| is_inside(Path::new(&target), &places.app(id));
+    is_exe && (!exists(&launch) || std::fs::read_to_string(&launch).is_ok_and(leads_to_it))
+}
+
+fn remove_command(places: &Places, txn: &mut Transaction, id: &str, name: &str, hash: &str) -> Result<()> {
+    if !is_our_command(places, id, name, hash) {
+        txn.observer.warn(format!("The command \"{name}\" was changed by something else, so it was left alone."));
+        return Ok(());
+    }
     for file in command_files(places, name) {
         txn.move_aside(&file)?;
     }
