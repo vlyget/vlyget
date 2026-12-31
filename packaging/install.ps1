@@ -10,6 +10,7 @@ param([Parameter(ValueFromRemainingArguments)] [string[]] $Apps)
     $url = '{{URL}}'
     $sha256 = '{{SHA256}}'
     $commands = Join-Path $env:LOCALAPPDATA 'VlyGet\commands'
+    $installed = Join-Path $env:LOCALAPPDATA 'VlyGet\apps\vlyget\current\vlyget.exe'
 
     $folder = Join-Path ([IO.Path]::GetTempPath()) "vlyget-$([guid]::NewGuid())"
     New-Item -ItemType Directory -Path $folder | Out-Null
@@ -30,7 +31,7 @@ param([Parameter(ValueFromRemainingArguments)] [string[]] $Apps)
         } catch {
             throw "Windows didn't let VlyGet start: $($_.Exception.Message) Smart App Control or antivirus may have blocked it."
         }
-        if ($LASTEXITCODE -eq 10) {
+        if ($LASTEXITCODE -eq 10 -and (Test-Path -LiteralPath $installed)) {
             Write-Host 'The VlyGet that you have stays as it is.' # it's newer, for example. The reason is above
         } elseif ($LASTEXITCODE -ne 0) {
             throw "VlyGet wasn't installed. The reason is above."
@@ -43,5 +44,5 @@ param([Parameter(ValueFromRemainingArguments)] [string[]] $Apps)
 
     # Other terminals get this when they're opened. This one is already open.
     if (($env:Path -split ';') -notcontains $commands) { $env:Path += ";$commands" }
-    if ($Apps) { & (Join-Path $commands 'vlyget.exe') install @Apps }
+    if ($Apps) { & $installed install @Apps }
 }

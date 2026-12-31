@@ -39,6 +39,11 @@ fn command_files(places: &Places, name: &str) -> [PathBuf; 2] {
 
 /// Finds out what can be done, without changing anything.
 pub fn plan(places: &Places, record: &Record, header: &Header) -> Result<Plan> {
+    plan_except(places, record, header, &[])
+}
+
+/// Without these commands, because something else took their place.
+pub fn plan_except(places: &Places, record: &Record, header: &Header, except: &[String]) -> Result<Plan> {
     let mut plan = Plan::default();
     if header.shortcut {
         let path = places.programs.join(format!("{}.lnk", header.name));
@@ -49,7 +54,7 @@ pub fn plan(places: &Places, record: &Record, header: &Header) -> Result<Plan> {
             plan.shortcut = Some(path);
         }
     }
-    for (name, program) in &header.setup.commands {
+    for (name, program) in header.setup.commands.iter().filter(|(name, _)| !except.contains(name)) {
         let owner = record.apps.iter().find(|(_, app)| app.setup.commands.contains_key(name)).map(|(id, _)| id);
         let own = record.apps.get(&header.id).and_then(|app| app.setup.commands.get(name));
         if !own.is_some_and(|command| is_our_command(places, name, command)) {
@@ -213,7 +218,7 @@ fn is_our_entry(places: &Places, id: &str) -> bool {
 }
 
 /// Whether nothing else took the place of its files. Missing ones are fine.
-fn is_our_command(places: &Places, name: &str, command: &Command) -> bool {
+pub fn is_our_command(places: &Places, name: &str, command: &Command) -> bool {
     let [exe, launch] = command_files(places, name);
     let is_exe = !exists(&exe) || crate::package::hash_file(&exe).is_ok_and(|found| found == command.launcher);
     is_exe && (!exists(&launch) || std::fs::read_to_string(&launch).is_ok_and(|found| found == command.target))
@@ -345,6 +350,15 @@ fn set_path(places: &Places, txn: &mut Transaction, old: Option<&Value>, path: &
     let is_expanding = old.is_none_or(Value::is_expanding);
     let value = if is_expanding { Value::expanding(path) } else { Value::text(path) };
     txn.value(&places.environment_key(), "Path", Some(&value))
+}
+
+/// For `doctor`, if only this is missing.
+pub fn repair_path(places: &Places, txn: &mut Transaction, record: &mut Record) -> Result<()> {
+    if !is_on_path(places)? {
+        add_to_path(places, txn)?;
+        record.added_to_path = true;
+    }
+    Ok(())
 }
 
 fn add_to_path(places: &Places, txn: &mut Transaction) -> Result<()> {

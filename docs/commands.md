@@ -69,7 +69,7 @@ its shortcut, its commands, its entry in Windows' installed apps, `.vly` files a
 record from its copy, and gets a new catalog. It never:
 
 - replaces an app's files. For that it shows the command, such as `vlyget install driftglass --repair`
-- touches something that another program or you changed. That's shown as a note
+- touches something that another program or you changed. That's shown, and the rest is still repaired
 - removes an app, or changes its version
 
 If you deleted an app's shortcut on purpose, `--fix` brings it back.

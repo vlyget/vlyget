@@ -5,11 +5,14 @@ use crate::association;
 use crate::catalog::Advice;
 use crate::error::{Doing, Result};
 use crate::events::Observer;
-use crate::record::{Kept, Lock, Record, write_file};
+use crate::names::fold;
+use crate::record::{App, Command, Kept, Lock, Record, write_file};
 use crate::setup;
 use crate::transaction::{self, Transaction, exists, is_interrupted};
 use crate::version::Version;
 use crate::windows::junction;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// Something that isn't as it should be.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,11 +58,18 @@ impl VlyGet {
         self.examine_catalog(&mut found);
         match Record::read(&self.places) {
             Ok(record) => {
-                let has_folders =
-                    std::fs::read_dir(self.places.root.join("apps")).is_ok_and(|mut apps| apps.next().is_some());
-                if record.apps.is_empty() && has_folders {
-                    let what = "There are apps in VlyGet's folder that aren't in its record.";
-                    found.push(self.record_problem(what));
+                let unrecorded = self.unrecorded(&record);
+                if record.apps.is_empty() && !unrecorded.is_empty() {
+                    found.push(self.record_problem("There are apps in VlyGet's folder that aren't in its record."));
+                } else {
+                    for folder in unrecorded {
+                        let what = format!("The app in {} isn't in VlyGet's record.", folder.display());
+                        found.push(problem(
+                            "record",
+                            what,
+                            "Move that folder away, and install the app again if you need it.",
+                        ));
+                    }
                 }
                 self.examine_path(&record, &mut found);
                 for (id, app) in &record.apps {
@@ -71,16 +81,33 @@ impl VlyGet {
         found
     }
 
+    /// The copy of the record, if it fits what's in the folders.
     fn backup(&self) -> Option<Record> {
         let backup = std::fs::read(self.places.record().with_extension("json.bak")).ok()?;
-        Record::parse(&backup).ok().filter(|record| !record.apps.is_empty())
+        let record = Record::parse(&backup).ok().filter(|record| !record.apps.is_empty())?;
+        let is_there = |(id, app): (&String, &App)| self.places.version(id, app.active.version).is_dir();
+        // In the middle of a change they can't fit. Undoing that starts from this record.
+        let fits = self.unrecorded(&record).is_empty() && record.apps.iter().all(is_there);
+        (fits || is_interrupted(&self.places)).then_some(record)
+    }
+
+    /// Folders of apps that the record doesn't have.
+    fn unrecorded(&self, record: &Record) -> Vec<PathBuf> {
+        let folders = std::fs::read_dir(self.places.root.join("apps")).into_iter().flatten().flatten();
+        let is_unknown = |path: &PathBuf| {
+            let id = path.file_name().unwrap_or_default().to_string_lossy();
+            !record.apps.contains_key(&*id) && std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
+        };
+        folders.map(|entry| entry.path()).filter(is_unknown).collect()
     }
 
     fn record_problem(&self, what: &str) -> Finding {
-        let folder = self.places.root.join("apps");
         match self.backup() {
             Some(_) => fixable("record", format!("{what} There's a good copy.")),
-            None => problem("record", what, format!("Install the apps in {} again.", folder.display())),
+            None => {
+                let folder = self.places.root.join("apps");
+                problem("record", what, format!("Move {} away, and install your apps again.", folder.display()))
+            }
         }
     }
 
@@ -154,6 +181,11 @@ impl VlyGet {
                 format!("{} should lead to the active version, but is an ordinary file or folder.", current.display()),
                 "Look at what's in there and move it away. Then run: vlyget doctor --fix",
             )),
+            Some(target) if !self.is_our_junction(id) => found.push(problem(
+                id,
+                format!("{} leads to {}, and VlyGet didn't do that.", current.display(), target.display()),
+                "If you don't need it, delete that link. Then run: vlyget doctor --fix",
+            )),
             _ => {
                 found.push(fixable(id, format!("{} doesn't lead to the active version of {name}.", current.display())))
             }
@@ -179,7 +211,7 @@ impl VlyGet {
                 setup::State::Missing => found.push(fixable(id, "Opening .vly files with VlyGet isn't set up.")),
                 setup::State::Theirs => {
                     let advice = "To change that, right-click a .vly file and choose \"Open with\".";
-                    found.push(note(id, "Another program opens .vly files.", advice));
+                    found.push(note(id, "Something else decides how .vly files are opened.", advice));
                 }
             }
         }
@@ -204,13 +236,18 @@ impl VlyGet {
             let _lock = Lock::take(&self.places, observer)?;
             self.fix_record(observer)?;
             transaction::recover(&self.places, observer)?;
+            if before.iter().any(|finding| finding.about == "path" && finding.can_fix)
+                && let Err(error) =
+                    self.change(observer, |_, txn, record| setup::repair_path(&self.places, txn, record))
+            {
+                observer.warn(format!("The PATH could not be repaired. {}", error.what));
+            }
             let ids: Vec<String> =
                 Record::read(&self.places).map(|record| record.apps.into_keys().collect()).unwrap_or_default();
-            let needs_path = before.iter().any(|finding| finding.about == "path" && finding.can_fix);
             for id in ids {
                 // After recovering, it may look different.
                 let has = |finding: &Finding| finding.can_fix && finding.about == id;
-                if (needs_path || self.examine().iter().any(has))
+                if self.examine().iter().any(has)
                     && let Err(error) = self.fix_setup(&id, observer)
                 {
                     observer.warn(format!("{id} could not be repaired. {}", error.what));
@@ -228,7 +265,7 @@ impl VlyGet {
 
     fn fix_record(&self, observer: &mut dyn Observer) -> Result<()> {
         let is_good = match Record::read(&self.places) {
-            Ok(record) => !record.apps.is_empty() || !exists(&self.places.root.join("apps")),
+            Ok(record) => !record.apps.is_empty() || self.unrecorded(&record).is_empty(),
             // One from a newer VlyGet isn't damaged.
             Err(error) if error.what.contains("newer VlyGet") => return Err(error),
             Err(_) => false,
@@ -244,24 +281,55 @@ impl VlyGet {
         write_file(&path, &json).doing(|| format!("write {}", path.display()))
     }
 
-    /// Does everything outside of the app's own folder again. What isn't VlyGet's stays as it is.
+    fn change(
+        &self,
+        observer: &mut dyn Observer,
+        action: impl FnOnce(&Self, &mut Transaction, &mut Record) -> Result<()>,
+    ) -> Result<()> {
+        let mut record = Record::read(&self.places)?;
+        let mut txn = Transaction::start(&self.places, observer)?;
+        let result = action(self, &mut txn, &mut record).and_then(|()| txn.commit(&mut record));
+        result.map_err(|error| txn.fail(error))
+    }
+
+    /// Does everything outside of the app's own folder again. What isn't VlyGet's stays as it is, and doesn't
+    /// stop the rest.
     fn fix_setup(&self, id: &str, observer: &mut dyn Observer) -> Result<()> {
         observer.step(format!("Repairing {id}"));
-        let mut record = Record::read(&self.places)?;
-        let mut app = record.app(id)?.clone();
-        let kept = as_it_is(&self.status_of(id, app.clone()));
-        let mut txn = Transaction::start(&self.places, observer)?;
-        let result = (|| {
-            let folder = self.places.version(id, app.active.version);
-            if folder.is_dir() {
-                txn.junction(&self.places.current(id), &folder)?;
+        self.change(observer, |this, txn, record| {
+            let places = &this.places;
+            let mut app = record.app(id)?.clone();
+            let kept = as_it_is(&this.status_of(id, app.clone()));
+            let folder = places.version(id, app.active.version);
+            if folder.is_dir() && this.is_our_junction(id) {
+                txn.junction(&places.current(id), &folder)?;
             }
-            let plan = setup::plan(&self.places, &record, &app.active.header)?;
-            app.setup = plan.apply(&self.places, &mut txn, &mut record, &kept, &app.setup)?;
+            // These stay in the record, so that they can be repaired once the other thing is gone.
+            let mut old = app.setup.clone();
+            let theirs = |name: &String, command: &Command| !setup::is_our_command(places, name, command);
+            let (taken, ours): (BTreeMap<_, _>, BTreeMap<_, _>) =
+                old.commands.into_iter().partition(|(name, command)| theirs(name, command));
+            old.commands = ours;
+            let names: Vec<String> = taken.keys().cloned().collect();
+            let plan = setup::plan_except(places, record, &app.active.header, &names)?;
+            let shortcut = old.shortcut.take_if(|_| plan.shortcut.is_none());
+            app.setup = plan.apply(places, txn, record, &kept, &old)?;
+            app.setup.commands.extend(taken);
+            app.setup.shortcut = app.setup.shortcut.or(shortcut);
             record.apps.insert(id.into(), app);
-            txn.commit(&mut record)
-        })();
-        result.map_err(|error| txn.fail(error))
+            Ok(())
+        })
+    }
+
+    /// Whether `current` is missing, or leads to somewhere in VlyGet's own folder. Otherwise someone else made it.
+    fn is_our_junction(&self, id: &str) -> bool {
+        let current = self.places.current(id);
+        match junction::target(&current) {
+            Some(target) => {
+                fold(&target.to_string_lossy()).starts_with(&(fold(&self.places.root.to_string_lossy()) + "\\"))
+            }
+            None => !exists(&current),
+        }
     }
 }
 

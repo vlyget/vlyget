@@ -472,8 +472,12 @@ impl VlyGet {
 
     pub fn uninstall(&self, id: &str, purge: bool, options: Options, observer: &mut dyn Observer) -> Result<Removed> {
         let removed = self.uninstall_app(id, purge, options, observer)?;
-        if id == OWN_ID {
-            self.remove_own_files(observer);
+        // Nobody else can have the lock while it's deleted: then this fails, and that VlyGet carries on.
+        if id == OWN_ID && !self.places.record().exists() {
+            let _ = std::fs::remove_file(self.places.lock());
+            if std::fs::remove_dir(&self.places.root).is_err() && self.places.root.exists() {
+                observer.warn(format!("Some files are still in {}.", self.places.root.display()));
+            }
         }
         Ok(removed)
     }
@@ -485,15 +489,13 @@ impl VlyGet {
     }
 
     /// What's left after VlyGet's own package is gone. If other apps are still there, their record stays too, so
-    /// that a VlyGet that's installed later knows them.
-    fn remove_own_files(&self, observer: &mut dyn Observer) {
+    /// that a VlyGet that's installed later knows them. The caller has the lock.
+    fn remove_own_files(&self) {
         let places = &self.places;
         let is_last = self.others().is_ok_and(|others| others.is_empty());
         if is_last {
             let record = places.record();
-            for file in
-                [places.catalog(), places.catalog_state(), places.lock(), record.with_extension("json.bak"), record]
-            {
+            for file in [places.catalog(), places.catalog_state(), record.with_extension("json.bak"), record] {
                 let _ = std::fs::remove_file(file);
             }
             let _ = std::fs::remove_dir_all(places.downloads());
@@ -513,9 +515,6 @@ impl VlyGet {
             }
         }
         let _ = std::fs::remove_dir_all(places.work());
-        if is_last && std::fs::remove_dir(&places.root).is_err() && places.root.exists() {
-            observer.warn(format!("Some files are still in {}.", places.root.display()));
-        }
     }
 
     fn uninstall_app(&self, id: &str, purge: bool, options: Options, observer: &mut dyn Observer) -> Result<Removed> {
@@ -578,6 +577,9 @@ impl VlyGet {
         let removed = Removed { name: header.name.clone(), version: status.version(), left, purged };
         let _ = std::fs::remove_dir(self.places.root.join("kept"));
         self.warn_about_startup(id, &header.name, observer);
+        if id == OWN_ID {
+            self.remove_own_files();
+        }
         Ok(removed)
     }
 

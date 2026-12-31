@@ -684,6 +684,10 @@ fn the_type_of_vly_files() {
     registry::write(&places.classes_key(".vly\\OpenWithProgids"), "VlyGet.Package", &Value::text("theirs")).unwrap();
     let print = places.classes_key("VlyGet.Package\\shell\\print");
     registry::write(&print, "", &Value::text("theirs")).unwrap();
+    registry::delete_value(&places.classes_key("VlyGet.Package\\DefaultIcon"), "").unwrap();
+    pc.vlyget.fix(&mut Silent).unwrap();
+    install(V2);
+    assert_eq!(read("VlyGet.Package\\shell\\open\\command", "").unwrap(), "other.exe", "nothing takes it back");
     let mut watch = Watch::default();
     uninstall(&mut watch);
     assert_eq!(read("VlyGet.Package\\shell\\print", "").unwrap(), "theirs");
@@ -758,6 +762,36 @@ fn doctor_leaves_the_rest_alone() {
     pc.vlyget.fix(&mut Silent).unwrap();
     assert_eq!(shortcut::target(&link).unwrap(), theirs);
     assert!(places.version("app", V3).exists());
+
+    // A link to somewhere else.
+    let elsewhere = pc.folder.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    junction::set(&pc.current(), &elsewhere).unwrap();
+    registry::delete_key(&places.uninstall_key("app")).unwrap();
+    pc.vlyget.fix(&mut Silent).unwrap();
+    assert_eq!(junction::target(&pc.current()).unwrap(), elsewhere);
+    assert!(registry::exists(&places.uninstall_key("app")), "that's repaired anyway");
+}
+
+#[test]
+fn doctor_repairs_the_rest_around_a_replaced_command() {
+    let pc = Pc::new("doctor command");
+    let places = &pc.vlyget.places;
+    let commands = json!({ "commands": { "one": "app.exe", "two": "app.exe" } });
+    pc.vlyget.install(&pc.make(V1, |details| details["setup"] = commands), PLAIN, &mut Silent).unwrap();
+    let (one, two) = (places.commands().join("one.exe"), places.commands().join("two.exe"));
+    std::fs::write(&one, "theirs").unwrap();
+    std::fs::remove_file(&two).unwrap();
+    std::fs::remove_file(places.programs.join("Dummy app.lnk")).unwrap();
+    registry::delete_value(&places.environment_key(), "Path").unwrap();
+    let (_, left) = pc.vlyget.fix(&mut Silent).unwrap();
+    assert_eq!(abouts(&left), [("app".into(), false)], "{left:?}");
+    assert_eq!(std::fs::read(&one).unwrap(), b"theirs");
+    assert!(two.exists() && places.programs.join("Dummy app.lnk").exists());
+    // As the advice says.
+    std::fs::remove_file(&one).unwrap();
+    pc.vlyget.fix(&mut Silent).unwrap();
+    assert!(one.exists() && abouts(&pc.vlyget.examine()).is_empty());
 }
 
 #[test]
@@ -778,8 +812,25 @@ fn doctor_brings_back_the_record() {
         pc.vlyget.rollback("app", PLAIN, &mut Silent).unwrap();
         pc.vlyget.rollback("app", PLAIN, &mut Silent).unwrap();
     }
+    // A copy that doesn't have everything would lose an app.
+    let lost = places_app(&pc, "other");
+    std::fs::write(&record, "damaged").unwrap();
+    assert!(abouts(&pc.vlyget.examine()).contains(&("record".into(), false)));
+    pc.vlyget.fix(&mut Silent).ok();
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "damaged");
+    std::fs::remove_dir_all(lost).unwrap();
+    pc.vlyget.fix(&mut Silent).unwrap();
+    assert_eq!(pc.vlyget.status("app").unwrap().version(), Some(V2));
+
     // One from a newer VlyGet isn't damaged.
     std::fs::write(&record, r#"{"schema":9,"apps":{}}"#).unwrap();
     pc.vlyget.fix(&mut Silent).unwrap_err();
     assert!(std::fs::read_to_string(&record).unwrap().contains('9'));
+}
+
+/// A folder as another app would have it.
+fn places_app(pc: &Pc, id: &str) -> PathBuf {
+    let folder = pc.vlyget.places.app(id);
+    std::fs::create_dir_all(folder.join("1.0.0")).unwrap();
+    folder
 }

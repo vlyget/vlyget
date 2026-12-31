@@ -36,14 +36,23 @@ fn type_keys(places: &Places) -> [(String, Vec<(&'static str, Value)>); 4] {
 
 pub fn register(places: &Places, txn: &mut Transaction) -> Result<()> {
     for (key, values) in type_keys(places) {
-        txn.key(&key, Some(&values))?;
+        // What something else changed since stays like that.
+        let is_missing = |(name, _): &(&str, Value)| !matches!(registry::read(&key, name), Ok(Some(_)));
+        let missing: Vec<_> = values.into_iter().filter(is_missing).collect();
+        if !missing.is_empty() {
+            txn.key(&key, Some(&missing))?;
+        }
     }
     let extension = places.classes_key(EXTENSION);
     if usual(places)?.is_none_or(|usual| usual == TYPE) {
         txn.key(&extension, Some(&[("", Value::text(TYPE))]))?;
     }
     // This puts VlyGet in "Open with" in any case.
-    txn.key(&format!("{extension}\\OpenWithProgids"), Some(&[(TYPE, Value::text(""))]))
+    let others = format!("{extension}\\OpenWithProgids");
+    if registry::read(&others, TYPE).ok().flatten().is_none() {
+        txn.key(&others, Some(&[(TYPE, Value::text(""))]))?;
+    }
+    Ok(())
 }
 
 /// What opens these files now: for this user, or else for everyone. One for everyone would be hidden by ours, so
@@ -59,12 +68,19 @@ fn usual(places: &Places) -> Result<Option<String>> {
 
 /// For `doctor`.
 pub fn examine(places: &Places) -> State {
-    let is_there = |(key, values): &(String, Vec<(&str, Value)>)| {
-        values.iter().all(|(name, value)| registry::read(key, name).ok().flatten().as_ref() == Some(value))
-    };
+    let mut is_complete = true;
+    for (key, values) in type_keys(places) {
+        for (name, value) in values {
+            match registry::read(&key, name) {
+                Ok(Some(found)) if found != value => return State::Theirs,
+                Ok(Some(_)) => {}
+                _ => is_complete = false,
+            }
+        }
+    }
     match usual(places) {
         Ok(Some(usual)) if usual != TYPE => State::Theirs,
-        Ok(Some(_)) if type_keys(places).iter().all(is_there) => State::Good,
+        Ok(Some(_)) if is_complete => State::Good,
         _ => State::Missing,
     }
 }
