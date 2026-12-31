@@ -5,7 +5,7 @@ use crate::error::{Doing, Error, Kind, Result};
 use crate::header::Header;
 use crate::names::fold;
 use crate::places::Places;
-use crate::record::{Applied, Kept, Record};
+use crate::record::{Applied, Command, Kept, Record};
 use crate::time::Time;
 use crate::transaction::{Transaction, exists};
 use crate::windows::registry::{self, Hive, Value};
@@ -51,7 +51,7 @@ pub fn plan(places: &Places, record: &Record, header: &Header) -> Result<Plan> {
     for (name, program) in &header.setup.commands {
         let owner = record.apps.iter().find(|(_, app)| app.setup.commands.contains_key(name)).map(|(id, _)| id);
         let own = record.apps.get(&header.id).and_then(|app| app.setup.commands.get(name));
-        if !own.is_some_and(|hash| is_our_command(places, &header.id, name, hash)) {
+        if !own.is_some_and(|command| is_our_command(places, name, command)) {
             let taken = |by: String| {
                 Error::new(
                     Kind::Conflict,
@@ -130,8 +130,10 @@ impl Plan {
             applied.shortcut = shortcut;
         }
 
-        for (name, hash) in old.commands.iter().filter(|(old, _)| !self.commands.iter().any(|(name, _)| name == *old)) {
-            remove_command(places, txn, &header.id, name, hash)?;
+        for (name, command) in
+            old.commands.iter().filter(|(old, _)| !self.commands.iter().any(|(name, _)| name == *old))
+        {
+            remove_command(places, txn, name, command)?;
         }
         if !self.commands.is_empty() {
             let launcher = places.launcher();
@@ -144,9 +146,9 @@ impl Plan {
                 if std::fs::read(&exe).ok().as_ref() != Some(&launcher) {
                     txn.write_file(&exe, &launcher)?;
                 }
-                let target = current.join(windows_path(program));
-                txn.write_file(&launch, target.to_string_lossy().as_bytes())?;
-                applied.commands.insert(name.clone(), hash.clone());
+                let target = current.join(windows_path(program)).to_string_lossy().into_owned();
+                txn.write_file(&launch, target.as_bytes())?;
+                applied.commands.insert(name.clone(), Command { launcher: hash.clone(), target });
             }
             if !is_on_path(places)? {
                 add_to_path(places, txn)?;
@@ -166,8 +168,8 @@ pub fn remove(places: &Places, txn: &mut Transaction, record: &mut Record, id: &
     if let Some(path) = &applied.shortcut {
         remove_shortcut(places, txn, id, Path::new(path))?;
     }
-    for (name, hash) in &applied.commands {
-        remove_command(places, txn, id, name, hash)?;
+    for (name, command) in &applied.commands {
+        remove_command(places, txn, name, command)?;
     }
     let is_last = !record.apps.iter().any(|(other, app)| other != id && !app.setup.commands.is_empty());
     if is_last && record.added_to_path {
@@ -201,15 +203,14 @@ fn is_our_entry(places: &Places, id: &str) -> bool {
 }
 
 /// Whether nothing else took the place of its files. Missing ones are fine.
-fn is_our_command(places: &Places, id: &str, name: &str, hash: &str) -> bool {
+fn is_our_command(places: &Places, name: &str, command: &Command) -> bool {
     let [exe, launch] = command_files(places, name);
-    let is_exe = !exists(&exe) || crate::package::hash_file(&exe).is_ok_and(|found| found == hash);
-    let leads_to_it = |target: String| is_inside(Path::new(&target), &places.app(id));
-    is_exe && (!exists(&launch) || std::fs::read_to_string(&launch).is_ok_and(leads_to_it))
+    let is_exe = !exists(&exe) || crate::package::hash_file(&exe).is_ok_and(|found| found == command.launcher);
+    is_exe && (!exists(&launch) || std::fs::read_to_string(&launch).is_ok_and(|found| found == command.target))
 }
 
-fn remove_command(places: &Places, txn: &mut Transaction, id: &str, name: &str, hash: &str) -> Result<()> {
-    if !is_our_command(places, id, name, hash) {
+fn remove_command(places: &Places, txn: &mut Transaction, name: &str, command: &Command) -> Result<()> {
+    if !is_our_command(places, name, command) {
         txn.observer.warn(format!("The command \"{name}\" was changed by something else, so it was left alone."));
         return Ok(());
     }

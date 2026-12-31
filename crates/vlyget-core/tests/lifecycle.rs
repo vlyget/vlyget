@@ -566,6 +566,11 @@ fn what_was_there_before_vlyget_stays() {
     // A command that something else replaced.
     pc.vlyget.install(&one, PLAIN, &mut Silent).unwrap();
     let command = places.commands().join("dummy.exe");
+    let launch = command.with_extension("launch");
+    let made = std::fs::read(&launch).unwrap();
+    std::fs::write(&launch, places.current("app").join("other.exe").to_str().unwrap()).unwrap();
+    assert_eq!(kind(pc.vlyget.install(&pc.make(V2, with_everything), PLAIN, &mut Silent)), Kind::Conflict);
+    std::fs::write(&launch, made).unwrap();
     std::fs::write(&command, "mine").unwrap();
     assert_eq!(kind(pc.vlyget.install(&pc.make(V2, with_everything), PLAIN, &mut Silent)), Kind::Conflict);
     pc.vlyget.uninstall("app", false, PLAIN, &mut Silent).unwrap();

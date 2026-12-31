@@ -71,8 +71,17 @@ pub struct Applied {
     #[serde(default)]
     pub shortcut: Option<String>,
     #[serde(default)]
-    /// Each with the SHA-256 of its launcher, to notice if something else took its place.
-    pub commands: BTreeMap<String, String>,
+    pub commands: BTreeMap<String, Command>,
+}
+
+/// The two files of a terminal command as VlyGet made them, to notice if something else changed one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Command {
+    /// SHA-256 of the launcher.
+    pub launcher: String,
+    /// The program that it starts.
+    pub target: String,
 }
 
 impl Default for Record {
