@@ -12,7 +12,8 @@ have what's below.
    "Start at login" if that starts the copy that's being removed. `--restore` itself doesn't, because it's also
    the rescue for a hidden taskbar.
 
-3. **The right version in Windows' settings** after it updates itself, also in VlyGet's entry.
+3. **The right version in Windows' settings** after it updates itself, also in VlyGet's entry. The old version writes it, so
+   an update from 0.6.0 doesn't do this yet.
 
 ## For each release
 
@@ -20,7 +21,8 @@ Attach the `.vly` next to the `.exe`. The release workflow can't make it, becaus
 `src/update.rs` ignores files it doesn't know, so older versions keep working.
 
 Pack the `driftglass.exe` that the workflow attached, and not one that you built yourself. Then the website can
-link to it with `vlyget-publish add … --exe …`, which needs the two to be the same file.
+link to it with `vlyget-publish add … --exe …`, which needs the two to be the same file. `vlyget.json` has no version,
+so add `--version` with the one of the release.
 
 ## Good to know
 
